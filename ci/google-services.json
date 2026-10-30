@@ -1,0 +1,67 @@
+{
+  "project_info": {
+    "project_number": "123456789012",
+    "project_id": "twofas-syncx-local",
+    "storage_bucket": "twofas-syncx-local.appspot.com"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:123456789012:android:0000000000000000000000",
+        "android_client_info": {
+          "package_name": "com.twofasapp.syncx"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDUMMYDUMMYDUMMYDUMMYDUMMYDUMMY000"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:123456789012:android:1111111111111111111111",
+        "android_client_info": {
+          "package_name": "com.twofasapp.syncx.debug"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDUMMYDUMMYDUMMYDUMMYDUMMYDUMMY000"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:123456789012:android:2222222222222222222222",
+        "android_client_info": {
+          "package_name": "com.twofasapp.syncx.internal"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDUMMYDUMMYDUMMYDUMMYDUMMYDUMMY000"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,0 +1,22 @@
+# 上游检出、注入结果和本地构建产物
+.work/
+upstream/
+build/
+**/build/
+local.properties
+
+# 本地签名和可选的真实 Firebase 配置
+local/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# Node 临时依赖，当前脚本只用 Python 标准库
+node_modules/
+**/__pycache__/

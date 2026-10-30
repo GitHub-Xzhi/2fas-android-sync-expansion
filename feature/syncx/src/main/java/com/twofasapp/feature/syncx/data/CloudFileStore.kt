@@ -1,0 +1,58 @@
+package com.twofasapp.feature.syncx.data
+
+// 扩展同步只关心远端备份文件的读写，不碰上游的备份内容和加密逻辑。
+
+// detail 只放状态码或异常类型，避免把凭据写进日志。
+internal enum class CloudStoreError {
+    AuthFailure,
+    NotFound,
+    NetworkUnavailable,
+    HttpApiFailure,
+    Configuration,
+    Unknown,
+}
+
+// 读结果单独区分 NotFound，上游同步逻辑靠它决定是首次上传还是合并。
+internal sealed interface CloudReadResult {
+    data class Found(
+        val content: String,
+    ) : CloudReadResult
+
+    data object NotFound : CloudReadResult
+
+    data class Failure(
+        val error: CloudStoreError,
+        val detail: String? = null,
+    ) : CloudReadResult
+}
+
+internal sealed interface CloudWriteResult {
+    data object Success : CloudWriteResult
+
+    data class Failure(
+        val error: CloudStoreError,
+        val detail: String? = null,
+    ) : CloudWriteResult
+}
+
+// test 会写入并删除探针文件，用来确认真实读写权限。
+internal data class CloudTestResult(
+    val success: Boolean,
+    val error: CloudStoreError? = null,
+    val detail: String? = null,
+) {
+    companion object {
+        val Success = CloudTestResult(success = true)
+    }
+}
+
+// WebDAV 和 S3 只需要实现同一套远端文件操作。
+internal interface CloudFileStore {
+    suspend fun read(): CloudReadResult
+
+    suspend fun write(content: String): CloudWriteResult
+
+    suspend fun delete(): CloudWriteResult
+
+    suspend fun test(): CloudTestResult
+}

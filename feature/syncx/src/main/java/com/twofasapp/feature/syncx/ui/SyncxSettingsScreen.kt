@@ -1,0 +1,733 @@
+package com.twofasapp.feature.syncx.ui
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.twofasapp.android.navigation.Navigator
+import com.twofasapp.core.design.MdtIcons
+import com.twofasapp.core.design.MdtTheme
+import com.twofasapp.core.design.feature.settings.OptionHeader
+import com.twofasapp.core.design.feature.settings.OptionHeaderContentPaddingFirst
+import com.twofasapp.core.design.feature.settings.OptionSwitch
+import com.twofasapp.core.design.foundation.button.Button
+import com.twofasapp.core.design.foundation.button.ButtonStyle
+import com.twofasapp.core.design.foundation.dialog.ConfirmDialog
+import com.twofasapp.core.design.foundation.dialog.InfoDialog
+import com.twofasapp.core.design.foundation.dialog.PasswordDialog
+import com.twofasapp.core.design.foundation.textfield.TextField
+import com.twofasapp.core.design.foundation.topbar.TopAppBar
+import com.twofasapp.core.design.ktx.strings
+import com.twofasapp.data.services.domain.CloudSyncError
+import com.twofasapp.data.services.domain.CloudSyncStatus
+import com.twofasapp.feature.syncx.R
+import com.twofasapp.feature.syncx.data.CloudStoreError
+import com.twofasapp.feature.syncx.data.S3Config
+import com.twofasapp.feature.syncx.data.SyncxBackupFileName
+import com.twofasapp.feature.syncx.data.SyncxProvider
+import com.twofasapp.feature.syncx.data.SyncxValidationError
+import com.twofasapp.feature.syncx.data.WebDavConfig
+import com.twofasapp.locale.MdtLocale
+import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
+
+// 入口传入 WEBDAV/S3；异常值退回 WebDAV，避免导航参数变化导致白屏。
+@Composable
+internal fun SyncxSettingsScreen(
+    provider: String,
+    viewModel: SyncxSettingsViewModel = koinViewModel(),
+    navigator: Navigator = koinInject(),
+) {
+    val initialProvider = remember(provider) {
+        runCatching { SyncxProvider.valueOf(provider) }.getOrDefault(SyncxProvider.WEBDAV)
+    }
+
+    LaunchedEffect(initialProvider) {
+        viewModel.selectProvider(initialProvider)
+    }
+
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    SyncxSettingsContent(
+        uiState = uiState,
+        onBack = { navigator.back() },
+        onUpdateWebDav = viewModel::updateWebDav,
+        onUpdateS3 = viewModel::updateS3,
+        onTestConnection = viewModel::testConnection,
+        onRequestEnable = viewModel::requestEnable,
+        onEnableSync = viewModel::enableSync,
+        onRequestDisable = viewModel::requestDisable,
+        onDisableSync = viewModel::disableSync,
+        onSyncNow = viewModel::syncNow,
+        onPasswordSubmit = viewModel::submitPassword,
+        onDismissPassword = viewModel::dismissPasswordDialog,
+        onDismissEnable = viewModel::dismissEnableConfirm,
+        onDismissDisable = viewModel::dismissDisableConfirm,
+        onConsumeError = viewModel::consumeError,
+    )
+}
+
+@Composable
+private fun SyncxSettingsContent(
+    uiState: SyncxSettingsUiState,
+    onBack: () -> Unit = {},
+    onUpdateWebDav: ((WebDavConfig) -> WebDavConfig) -> Unit = {},
+    onUpdateS3: ((S3Config) -> S3Config) -> Unit = {},
+    onTestConnection: () -> Unit = {},
+    onRequestEnable: () -> Unit = {},
+    onEnableSync: () -> Unit = {},
+    onRequestDisable: () -> Unit = {},
+    onDisableSync: () -> Unit = {},
+    onSyncNow: () -> Unit = {},
+    onPasswordSubmit: (String) -> Unit = {},
+    onDismissPassword: () -> Unit = {},
+    onDismissEnable: () -> Unit = {},
+    onDismissDisable: () -> Unit = {},
+    onConsumeError: () -> Unit = {},
+) {
+    val strings = LocalContext.strings
+    val titleRes = if (uiState.provider == SyncxProvider.WEBDAV) {
+        R.string.syncx_title_webdav
+    } else {
+        R.string.syncx_title_s3
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = stringResource(titleRes),
+                onBackClick = onBack,
+            )
+        },
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.padding(padding),
+            contentPadding = PaddingValues(bottom = 32.dp),
+        ) {
+            if (uiState.provider == SyncxProvider.WEBDAV) {
+                item {
+                    OptionHeader(
+                        text = stringResource(R.string.syncx_webdav_header),
+                        contentPadding = OptionHeaderContentPaddingFirst,
+                    )
+                }
+
+                item {
+                    WebDavForm(
+                        config = uiState.webDav,
+                        validationError = uiState.validationError,
+                        onUpdate = onUpdateWebDav,
+                    )
+                }
+
+                item {
+                    HttpsSwitch(
+                        checked = uiState.webDav.useHttps,
+                        onToggle = { checked ->
+                            onUpdateWebDav { it.copy(useHttps = checked) }
+                        },
+                    )
+                }
+            } else {
+                item {
+                    OptionHeader(
+                        text = stringResource(R.string.syncx_s3_header),
+                        contentPadding = OptionHeaderContentPaddingFirst,
+                    )
+                }
+
+                item {
+                    S3Form(
+                        config = uiState.s3,
+                        validationError = uiState.validationError,
+                        onUpdate = onUpdateS3,
+                    )
+                }
+
+                item {
+                    HttpsSwitch(
+                        checked = uiState.s3.useHttps,
+                        onToggle = { checked ->
+                            onUpdateS3 { it.copy(useHttps = checked) }
+                        },
+                    )
+                }
+
+                item {
+                    OptionSwitch(
+                        title = stringResource(R.string.syncx_s3_path_style),
+                        subtitle = stringResource(R.string.syncx_s3_path_style_desc),
+                        icon = MdtIcons.Settings,
+                        checked = uiState.s3.pathStyle,
+                        onToggle = { checked ->
+                            onUpdateS3 { it.copy(pathStyle = checked) }
+                        },
+                    )
+                }
+            }
+
+            item {
+                TextBlock(text = stringResource(R.string.syncx_url_scheme_note))
+            }
+
+            item {
+                TextBlock(text = stringResource(R.string.syncx_remote_file, SyncxBackupFileName))
+            }
+
+            item {
+                OptionHeader(text = stringResource(R.string.syncx_status_header))
+            }
+
+            item {
+                StatusBlock(uiState = uiState)
+            }
+
+            item {
+                ActionsBlock(
+                    uiState = uiState,
+                    onTestConnection = onTestConnection,
+                    onRequestEnable = onRequestEnable,
+                    onRequestDisable = onRequestDisable,
+                    onSyncNow = onSyncNow,
+                )
+            }
+
+            item {
+                TextBlock(text = stringResource(R.string.syncx_settings_note))
+            }
+
+            item {
+                TextBlock(text = stringResource(R.string.syncx_security_note))
+            }
+        }
+    }
+
+    if (uiState.showEnableConfirm) {
+        ConfirmDialog(
+            onDismissRequest = onDismissEnable,
+            title = stringResource(R.string.syncx_enable_confirm_title),
+            body = stringResource(
+                R.string.syncx_enable_confirm_body,
+                uiState.pendingAccountLabel.orEmpty(),
+            ),
+            icon = MdtIcons.CloudUpload,
+            positive = stringResource(R.string.syncx_enable),
+            negative = strings.commonCancel,
+            onPositive = onEnableSync,
+            onNegative = onDismissEnable,
+        )
+    }
+
+    if (uiState.showDisableConfirm) {
+        ConfirmDialog(
+            onDismissRequest = onDismissDisable,
+            title = stringResource(R.string.syncx_disable_confirm_title),
+            body = stringResource(R.string.syncx_disable_confirm_body),
+            icon = MdtIcons.CloudOff,
+            positive = stringResource(R.string.syncx_disable),
+            negative = strings.commonCancel,
+            onPositive = onDisableSync,
+            onNegative = onDismissDisable,
+        )
+    }
+
+    if (uiState.showPasswordDialog) {
+        PasswordDialog(
+            onDismissRequest = onDismissPassword,
+            title = stringResource(R.string.syncx_password_dialog_title),
+            body = stringResource(R.string.syncx_password_dialog_body),
+            error = if (uiState.passwordError) stringResource(R.string.syncx_password_wrong) else null,
+            positive = strings.commonContinue,
+            negative = strings.commonCancel,
+            confirmRequired = false,
+            onPositive = onPasswordSubmit,
+            onNegative = onDismissPassword,
+        )
+    }
+
+    uiState.error?.let {
+        InfoDialog(
+            onDismissRequest = onConsumeError,
+            title = strings.commonError,
+            body = stringResource(R.string.syncx_error_save),
+            positive = strings.commonOk,
+            onPositive = onConsumeError,
+        )
+    }
+}
+
+@Composable
+private fun WebDavForm(
+    config: WebDavConfig,
+    validationError: SyncxValidationError?,
+    onUpdate: ((WebDavConfig) -> WebDavConfig) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+    ) {
+        FormField(
+            value = config.serverUrl,
+            onValueChange = { value -> onUpdate { it.copy(serverUrl = value) } },
+            label = stringResource(R.string.syncx_webdav_url),
+            placeholder = stringResource(R.string.syncx_webdav_url_hint),
+            isError = validationError == SyncxValidationError.WebDavUrl ||
+                validationError == SyncxValidationError.WebDavHttpDisabled,
+            errorText = WebDavValidationText(validationError, SyncxValidationError.WebDavUrl),
+            keyboardType = KeyboardType.Uri,
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        FormField(
+            value = config.username,
+            onValueChange = { value -> onUpdate { it.copy(username = value) } },
+            label = stringResource(R.string.syncx_webdav_username),
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        FormField(
+            value = config.password,
+            onValueChange = { value -> onUpdate { it.copy(password = value) } },
+            label = stringResource(R.string.syncx_webdav_password),
+            secret = true,
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        FormField(
+            value = config.directory,
+            onValueChange = { value -> onUpdate { it.copy(directory = value) } },
+            label = stringResource(R.string.syncx_webdav_directory),
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Text(
+            text = stringResource(R.string.syncx_webdav_url_support),
+            style = MdtTheme.typo.xs.normal,
+            color = MdtTheme.color.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun S3Form(
+    config: S3Config,
+    validationError: SyncxValidationError?,
+    onUpdate: ((S3Config) -> S3Config) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+    ) {
+        FormField(
+            value = config.endpoint,
+            onValueChange = { value -> onUpdate { it.copy(endpoint = value) } },
+            label = stringResource(R.string.syncx_s3_endpoint),
+            placeholder = stringResource(R.string.syncx_s3_endpoint_hint),
+            isError = validationError == SyncxValidationError.S3Endpoint ||
+                validationError == SyncxValidationError.S3HttpDisabled,
+            errorText = S3EndpointValidationText(validationError, SyncxValidationError.S3Endpoint),
+            keyboardType = KeyboardType.Uri,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.syncx_s3_endpoint_note),
+            style = MdtTheme.typo.xs.normal,
+            color = MdtTheme.color.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        FormField(
+            value = config.region,
+            onValueChange = { value -> onUpdate { it.copy(region = value) } },
+            label = stringResource(R.string.syncx_s3_region),
+            placeholder = stringResource(R.string.syncx_s3_region_hint),
+            isError = validationError == SyncxValidationError.S3Region,
+            errorText = validationText(validationError, SyncxValidationError.S3Region),
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.syncx_s3_region_note),
+            style = MdtTheme.typo.xs.normal,
+            color = MdtTheme.color.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        FormField(
+            value = config.bucket,
+            onValueChange = { value -> onUpdate { it.copy(bucket = value) } },
+            label = stringResource(R.string.syncx_s3_bucket),
+            isError = validationError == SyncxValidationError.S3Bucket,
+            errorText = validationText(validationError, SyncxValidationError.S3Bucket),
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        FormField(
+            value = config.prefix,
+            onValueChange = { value -> onUpdate { it.copy(prefix = value) } },
+            label = stringResource(R.string.syncx_s3_prefix),
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        FormField(
+            value = config.accessKey,
+            onValueChange = { value -> onUpdate { it.copy(accessKey = value) } },
+            label = stringResource(R.string.syncx_s3_access_key),
+            isError = validationError == SyncxValidationError.S3AccessKey,
+            errorText = validationText(validationError, SyncxValidationError.S3AccessKey),
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        FormField(
+            value = config.secretKey,
+            onValueChange = { value -> onUpdate { it.copy(secretKey = value) } },
+            label = stringResource(R.string.syncx_s3_secret_key),
+            isError = validationError == SyncxValidationError.S3SecretKey,
+            errorText = validationText(validationError, SyncxValidationError.S3SecretKey),
+            secret = true,
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        FormField(
+            value = config.sessionToken,
+            onValueChange = { value -> onUpdate { it.copy(sessionToken = value) } },
+            label = stringResource(R.string.syncx_s3_session_token),
+            secret = true,
+        )
+    }
+}
+
+@Composable
+private fun FormField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String? = null,
+    isError: Boolean = false,
+    errorText: String? = null,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    secret: Boolean = false,
+) {
+    var secretVisible by remember { mutableStateOf(false) }
+
+    TextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth(),
+        labelText = label,
+        placeholderText = placeholder,
+        supportingText = errorText,
+        isError = isError,
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = if (secret) KeyboardType.Password else keyboardType,
+        ),
+        visualTransformation = if (secret && secretVisible.not()) {
+            PasswordVisualTransformation()
+        } else {
+            VisualTransformation.None
+        },
+        trailingIcon = if (secret) {
+            {
+                IconButton(onClick = { secretVisible = secretVisible.not() }) {
+                    Icon(
+                        painter = if (secretVisible) MdtIcons.VisibilityOff else MdtIcons.Visibility,
+                        contentDescription = null,
+                    )
+                }
+            }
+        } else {
+            null
+        },
+    )
+}
+
+// 状态区同时显示扩展同步和 Google Drive 的当前生效情况，避免两个入口状态不一致。
+@Composable
+private fun StatusBlock(uiState: SyncxSettingsUiState) {
+    val lastSyncMillis = uiState.cloudStatus?.lastSyncMillis ?: 0L
+    val statusText = when {
+        uiState.loading -> stringResource(R.string.syncx_loading)
+        uiState.isActive -> when (val status = uiState.syncStatus) {
+            is CloudSyncStatus.Syncing -> stringResource(R.string.syncx_status_syncing)
+            is CloudSyncStatus.Error -> {
+                if (status.shouldShowError()) {
+                    stringResource(R.string.syncx_status_error, syncErrorMessage(status.error))
+                } else {
+                    stringResource(R.string.syncx_status_waiting)
+                }
+            }
+
+            is CloudSyncStatus.Synced -> {
+                if (lastSyncMillis == 0L) {
+                    stringResource(R.string.syncx_status_waiting)
+                } else {
+                    stringResource(R.string.syncx_status_synced, MdtLocale.formatDuration(millis = lastSyncMillis))
+                }
+            }
+
+            is CloudSyncStatus.Default -> stringResource(R.string.syncx_status_waiting)
+        }
+
+        uiState.googleDriveActive -> stringResource(R.string.syncx_status_google)
+        else -> stringResource(R.string.syncx_status_inactive)
+    }
+
+    val statusColor = when {
+        uiState.isActive -> MdtTheme.color.primary
+        else -> MdtTheme.color.onSurfaceVariant
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+    ) {
+        Text(
+            text = statusText,
+            style = MdtTheme.typo.sm.normal,
+            color = statusColor,
+        )
+
+        val account = uiState.cloudStatus?.account
+        if (uiState.isActive && account.isNullOrBlank().not()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.syncx_remote_label, account.orEmpty()),
+                style = MdtTheme.typo.xs.normal,
+                color = MdtTheme.color.onSurfaceVariant,
+            )
+        }
+
+        if (uiState.googleDriveActive && account.isNullOrBlank().not()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = account.orEmpty(),
+                style = MdtTheme.typo.xs.normal,
+                color = MdtTheme.color.onSurfaceVariant,
+            )
+        }
+
+        uiState.testResult?.let { result ->
+            Spacer(modifier = Modifier.height(12.dp))
+
+            when (result) {
+                is SyncxTestUiResult.Success -> Text(
+                    text = stringResource(R.string.syncx_test_ok),
+                    style = MdtTheme.typo.xs.normal,
+                    color = MdtTheme.color.primary,
+                )
+
+                is SyncxTestUiResult.Failure -> {
+                    Text(
+                        text = stringResource(R.string.syncx_test_failed, cloudErrorMessage(result.error)),
+                        style = MdtTheme.typo.xs.normal,
+                        color = MdtTheme.color.error,
+                    )
+
+                    result.detail?.let { detail ->
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = detail,
+                            style = MdtTheme.typo.xs3.normal,
+                            color = MdtTheme.color.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 已生效时主按钮变成“应用更改”，避免用户以为只是普通保存。
+@Composable
+private fun ActionsBlock(
+    uiState: SyncxSettingsUiState,
+    onTestConnection: () -> Unit,
+    onRequestEnable: () -> Unit,
+    onRequestDisable: () -> Unit,
+    onSyncNow: () -> Unit,
+) {
+    val actionsEnabled = uiState.testing.not() && uiState.actionInProgress.not() && uiState.loading.not()
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+    ) {
+        Button(
+            text = stringResource(R.string.syncx_test_connection),
+            style = ButtonStyle.Outlined,
+            loading = uiState.testing,
+            enabled = actionsEnabled,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onTestConnection,
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Button(
+            text = if (uiState.isActive) {
+                stringResource(R.string.syncx_apply)
+            } else {
+                stringResource(R.string.syncx_enable)
+            },
+            style = ButtonStyle.Filled,
+            loading = uiState.actionInProgress,
+            enabled = actionsEnabled,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onRequestEnable,
+        )
+
+        if (uiState.isActive) {
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Button(
+                text = stringResource(R.string.syncx_sync_now),
+                style = ButtonStyle.Tonal,
+                enabled = actionsEnabled,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onSyncNow,
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Button(
+                text = stringResource(R.string.syncx_disable),
+                style = ButtonStyle.Text,
+                enabled = actionsEnabled,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onRequestDisable,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TextBlock(text: String) {
+    Text(
+        text = text,
+        style = MdtTheme.typo.xs.normal,
+        color = MdtTheme.color.onSurfaceVariant,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    )
+}
+
+// HTTPS 开关同时控制协议补全和 HTTP 校验。
+@Composable
+private fun HttpsSwitch(
+    checked: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    OptionSwitch(
+        title = stringResource(R.string.syncx_use_https),
+        subtitle = stringResource(R.string.syncx_use_https_desc),
+        icon = MdtIcons.Security,
+        checked = checked,
+        onToggle = onToggle,
+    )
+}
+
+// URL 字段可能同时出现格式错误和 HTTP 被禁用，这里把错误落到同一个输入框下。
+@Composable
+private fun WebDavValidationText(
+    current: SyncxValidationError?,
+    expected: SyncxValidationError,
+): String? {
+    return when {
+        current == SyncxValidationError.WebDavUrl && expected == SyncxValidationError.WebDavUrl ->
+            stringResource(R.string.syncx_validation_url)
+
+        current == SyncxValidationError.WebDavHttpDisabled && expected == SyncxValidationError.WebDavUrl ->
+            stringResource(R.string.syncx_validation_http_disabled)
+
+        else -> null
+    }
+}
+
+@Composable
+private fun S3EndpointValidationText(
+    current: SyncxValidationError?,
+    expected: SyncxValidationError,
+): String? {
+    return when {
+        current == SyncxValidationError.S3Endpoint && expected == SyncxValidationError.S3Endpoint ->
+            stringResource(R.string.syncx_validation_endpoint)
+
+        current == SyncxValidationError.S3HttpDisabled && expected == SyncxValidationError.S3Endpoint ->
+            stringResource(R.string.syncx_validation_http_disabled)
+
+        else -> null
+    }
+}
+
+@Composable
+private fun validationText(
+    current: SyncxValidationError?,
+    expected: SyncxValidationError,
+): String? {
+    return if (current == expected) {
+        when (expected) {
+            SyncxValidationError.S3Region -> stringResource(R.string.syncx_validation_region)
+            SyncxValidationError.S3Bucket -> stringResource(R.string.syncx_validation_bucket)
+            SyncxValidationError.S3AccessKey -> stringResource(R.string.syncx_validation_access_key)
+            SyncxValidationError.S3SecretKey -> stringResource(R.string.syncx_validation_secret_key)
+            else -> null
+        }
+    } else {
+        null
+    }
+}
+
+@Composable
+private fun syncErrorMessage(error: CloudSyncError): String {
+    return when (error) {
+        CloudSyncError.NetworkUnavailable -> stringResource(R.string.syncx_error_network)
+        CloudSyncError.GoogleUserPermissionDenied,
+        CloudSyncError.GooglePlayServicesUnavailable,
+        CloudSyncError.GoogleAuthFailure,
+        CloudSyncError.CredentialsNotFound,
+        -> stringResource(R.string.syncx_error_auth)
+
+        CloudSyncError.FileNotFound -> stringResource(R.string.syncx_error_not_found)
+        CloudSyncError.HttpApiFailure -> stringResource(R.string.syncx_error_http)
+        else -> stringResource(R.string.syncx_error_unknown)
+    }
+}
+
+@Composable
+private fun cloudErrorMessage(error: CloudStoreError): String {
+    return when (error) {
+        CloudStoreError.AuthFailure -> stringResource(R.string.syncx_error_auth)
+        CloudStoreError.NotFound -> stringResource(R.string.syncx_error_not_found)
+        CloudStoreError.NetworkUnavailable -> stringResource(R.string.syncx_error_network)
+        CloudStoreError.HttpApiFailure -> stringResource(R.string.syncx_error_http)
+        CloudStoreError.Configuration -> stringResource(R.string.syncx_error_configuration)
+        CloudStoreError.Unknown -> stringResource(R.string.syncx_error_unknown)
+    }
+}

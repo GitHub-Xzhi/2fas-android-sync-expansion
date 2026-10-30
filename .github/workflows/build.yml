@@ -1,0 +1,259 @@
+name: Build SyncX APK
+
+# 定时检查上游稳定版；手动触发可指定 tag/branch/commit；push 只验证构建，不发 Release。
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: Upstream tag, branch, or full commit SHA (empty = latest stable tag)
+        required: false
+        default: ''
+      force:
+        description: Rebuild even when a matching release already exists
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+# 同一分支只保留最新一次构建，避免排队浪费。
+concurrency:
+  group: syncx-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UPSTREAM_REPO: https://github.com/twofas/2fas-android.git
+  WORKDIR: .work/upstream
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      # 解析要构建的上游版本，并判断这个版本是否已经发布过。
+      - name: Resolve upstream version
+        id: metadata
+        env:
+          INPUT_REF: ${{ inputs.upstream_ref }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+
+          if [[ -n "$INPUT_REF" ]]; then
+            REF="$INPUT_REF"
+          else
+            REF="$(
+              git ls-remote --tags --refs "$UPSTREAM_REPO" \
+                | awk '{print $2}' \
+                | sed 's|^refs/tags/||' \
+                | grep -E '^(v?[0-9]+\.[0-9]+\.[0-9]+)$' \
+                | sort -V \
+                | tail -1
+            )"
+          fi
+
+          if [[ ! "$REF" =~ ^(v?[0-9]+\.[0-9]+\.[0-9]+|[A-Za-z0-9._/-]+|[0-9a-fA-F]{40})$ ]]; then
+            echo "Invalid upstream ref: $REF" >&2
+            exit 1
+          fi
+
+          SHA="$(git ls-remote "$UPSTREAM_REPO" "refs/tags/$REF^{}" | awk '{print $1}')"
+          if [[ -z "$SHA" ]]; then
+            SHA="$(git ls-remote "$UPSTREAM_REPO" "refs/tags/$REF" | awk '{print $1}')"
+          fi
+          if [[ -z "$SHA" ]]; then
+            SHA="$(git ls-remote "$UPSTREAM_REPO" "refs/heads/$REF" | awk '{print $1}')"
+          fi
+          if [[ "$REF" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            SHA="$REF"
+          fi
+
+          if [[ -z "$SHA" ]]; then
+            echo "Unable to resolve upstream ref: $REF" >&2
+            exit 1
+          fi
+
+          OUR_SHA="$(git rev-parse --short=7 HEAD)"
+          SHORT_SHA="${SHA:0:7}"
+          SAFE_REF="$REF"
+          if [[ "$REF" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            SAFE_REF="$SHORT_SHA"
+          fi
+          SAFE_REF="${SAFE_REF//\//_}"
+          RELEASE_TAG="syncx-$SAFE_REF-$SHORT_SHA-$OUR_SHA"
+          RELEASE_MODE=false
+          SKIP=false
+
+          if [[ "${{ github.event_name }}" != 'push' ]]; then
+            RELEASE_MODE=true
+            if [[ "$FORCE" != 'true' ]] && gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+              SKIP=true
+            fi
+          fi
+
+          {
+            echo "ref=$REF"
+            echo "safe_ref=$SAFE_REF"
+            echo "sha=$SHA"
+            echo "short_sha=$SHORT_SHA"
+            echo "our_sha=$OUR_SHA"
+            echo "release_tag=$RELEASE_TAG"
+            echo "release_mode=$RELEASE_MODE"
+            echo "skip=$SKIP"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Resolved upstream $REF at $SHORT_SHA"
+          echo "Release tag: $RELEASE_TAG"
+          echo "Skip: $SKIP"
+
+      - name: Report skipped build
+        if: steps.metadata.outputs.skip == 'true'
+        run: echo "No upstream or extension changes since the last release."
+
+      # tag/branch 用浅克隆；完整 commit SHA 需要先 fetch 再 checkout。
+      - name: Clone upstream
+        if: steps.metadata.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          REF='${{ steps.metadata.outputs.ref }}'
+          SHA='${{ steps.metadata.outputs.sha }}'
+
+          if [[ "$REF" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            git clone "$UPSTREAM_REPO" "$WORKDIR"
+            git -C "$WORKDIR" fetch --depth 1 origin "$SHA"
+            git -C "$WORKDIR" checkout --detach FETCH_HEAD
+          else
+            git clone --depth 1 --branch "$REF" "$UPSTREAM_REPO" "$WORKDIR"
+          fi
+
+      - name: Install Android platform 37
+        if: steps.metadata.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "platforms;android-37.0" "build-tools;37.0.0" || {
+            echo "SDK 37 packages were not directly available; relying on AGP SDK auto-download."
+          }
+
+      - name: Set up Gradle
+        if: steps.metadata.outputs.skip != 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+
+      - name: Inject SyncX extension
+        if: steps.metadata.outputs.skip != 'true'
+        run: python scripts/inject.py "$WORKDIR"
+
+      # 发布构建只需要 release_upload 签名；Firebase 配置可用 secret 覆盖占位文件。
+      - name: Configure signing and Firebase
+        if: steps.metadata.outputs.skip != 'true'
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$SIGNING_KEYSTORE_BASE64" || -z "$SIGNING_STORE_PASSWORD" || -z "$SIGNING_KEY_ALIAS" || -z "$SIGNING_KEY_PASSWORD" ]]; then
+            echo "Missing required signing secrets. See README.md." >&2
+            exit 1
+          fi
+
+          mkdir -p "$WORKDIR/config"
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$WORKDIR/config/release_upload.jks"
+
+          cat > "$WORKDIR/config/config.properties" <<EOF
+          releaseUpload.storePassword=$SIGNING_STORE_PASSWORD
+          releaseUpload.keyAlias=$SIGNING_KEY_ALIAS
+          releaseUpload.keyPassword=$SIGNING_KEY_PASSWORD
+          EOF
+
+          if [[ -n "$GOOGLE_SERVICES_JSON" ]]; then
+            printf '%s\n' "$GOOGLE_SERVICES_JSON" > "$WORKDIR/app/google-services.json"
+          fi
+
+      # 占位 Firebase 配置不需要上传 mapping；跳过可避免构建依赖 Google 符号服务。
+      - name: Build release APK
+        if: steps.metadata.outputs.skip != 'true'
+        working-directory: .work/upstream
+        run: ./gradlew :app:assembleRelease -x :app:uploadCrashlyticsMappingFileRelease --no-daemon --stacktrace
+
+      # 重命名 APK 并生成 sha256，方便用户确认下载文件是否完整。
+      - name: Package artifact
+        if: steps.metadata.outputs.skip != 'true'
+        id: package
+        run: |
+          set -euo pipefail
+          APK="$(find "$WORKDIR/app/build/outputs/apk/release" -maxdepth 1 -type f -name '*.apk' | head -n 1)"
+
+          if [[ -z "$APK" ]]; then
+            echo "No release APK produced." >&2
+            exit 1
+          fi
+
+          ARTIFACT="2FAS-SyncX-${{ steps.metadata.outputs.safe_ref }}-${{ steps.metadata.outputs.short_sha }}.apk"
+          cp "$APK" "$ARTIFACT"
+          sha256sum "$ARTIFACT" > "$ARTIFACT.sha256"
+          echo "apk=$ARTIFACT" >> "$GITHUB_OUTPUT"
+          echo "Built $ARTIFACT"
+
+      - name: Upload build artifact
+        if: steps.metadata.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: syncx-apk-${{ steps.metadata.outputs.short_sha }}
+          path: |
+            ${{ steps.package.outputs.apk }}
+            ${{ steps.package.outputs.apk }}.sha256
+          if-no-files-found: error
+
+      # 定时和手动构建发布 Release；push 只上传 workflow artifact。
+      - name: Publish GitHub release
+        if: steps.metadata.outputs.skip != 'true' && steps.metadata.outputs.release_mode == 'true'
+        env:
+          RELEASE_TAG: ${{ steps.metadata.outputs.release_tag }}
+          REF: ${{ steps.metadata.outputs.safe_ref }}
+          SHA: ${{ steps.metadata.outputs.sha }}
+          OUR_SHA: ${{ steps.metadata.outputs.our_sha }}
+          APK: ${{ steps.package.outputs.apk }}
+        run: |
+          set -euo pipefail
+
+          NOTES="Built from \`twofas/2fas-android\` \`$REF\` at \`$SHA\`.
+          Extension commit: \`$OUR_SHA\`.
+
+          Added sync providers: WebDAV and S3-compatible storage.
+          Application ID: \`com.twofasapp.syncx\` (can be installed beside the official 2FAS app)."
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$APK" "$APK.sha256" --clobber
+          else
+            gh release create "$RELEASE_TAG" "$APK" "$APK.sha256" \
+              --title "2FAS SyncX $REF" \
+              --notes "$NOTES" \
+              --latest
+          fi
