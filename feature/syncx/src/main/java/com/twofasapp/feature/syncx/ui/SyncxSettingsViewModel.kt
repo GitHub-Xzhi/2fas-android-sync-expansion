@@ -171,15 +171,46 @@ internal class SyncxSettingsViewModel(
         }
     }
 
-    // 测试用当前草稿，不保存，也不改变正在生效的远端。
+    // 先落盘再测试：连接失败也保留这次填写的配置，重进页面不用重新输入。
     fun testConnection() {
-        val normalized = validatedConfig(uiState.value.toConfig(enabled = false)) ?: return
+        val draft = validatedConfig(uiState.value.toConfig(enabled = false)) ?: return
+        // 测试不改同步开关，沿用已保存的 enabled，避免顺手把未启用的配置变成启用。
+        val toSave = draft.copy(enabled = uiState.value.savedConfig?.enabled == true)
 
         launchScoped {
-            uiState.update { it.copy(testing = true, testResult = null, error = null) }
+            uiState.update {
+                it.copy(
+                    testing = true,
+                    testResult = null,
+                    error = null,
+                    webDav = toSave.webDav,
+                    s3 = toSave.s3,
+                )
+            }
+
+            val saved = try {
+                configStore.save(toSave)
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false
+            }
+
+            if (saved.not()) {
+                uiState.update {
+                    it.copy(
+                        testing = false,
+                        error = SyncxUiError.SaveFailed,
+                    )
+                }
+                return@launchScoped
+            }
+
+            uiState.update { it.copy(savedConfig = toSave) }
 
             val result = try {
-                storeFactory.create(normalized)?.test()
+                storeFactory.create(toSave)?.test()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
