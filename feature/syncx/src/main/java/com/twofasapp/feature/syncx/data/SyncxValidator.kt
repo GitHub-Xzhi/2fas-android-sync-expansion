@@ -20,6 +20,34 @@ internal data class SyncxValidationResult(
 
 internal object SyncxValidator {
 
+    // 地址里显式写了 scheme 时返回它对应的 HTTPS 开关值，没写则返回 null。
+    fun schemeOf(raw: String): Boolean? {
+        val value = raw.trim()
+
+        return when {
+            value.startsWith("https://", ignoreCase = true) -> true
+            value.startsWith("http://", ignoreCase = true) -> false
+            else -> null
+        }
+    }
+
+    // 切换 HTTPS 开关时把 scheme 显式写进地址；空地址保持空白，不留光秃秃的 https://。
+    fun withScheme(raw: String, useHttps: Boolean): String {
+        val value = raw.trim()
+        if (value.isEmpty()) {
+            return raw
+        }
+
+        val current = schemeOf(value)
+        val prefix = if (useHttps) "https://" else "http://"
+
+        return when {
+            current == null -> prefix + value
+            current == useHttps -> raw
+            else -> prefix + value.drop(if (current) 8 else 7)
+        }
+    }
+
     // 校验并补全地址协议。用户只填 host/path 时，根据 HTTPS 开关自动补 scheme。
     fun validate(config: SyncxConfig, provider: SyncxProvider = config.provider): SyncxValidationResult {
         return when (provider) {

@@ -247,7 +247,7 @@ base64 -w0 local/release_upload.jks > local/release_upload.b64
 
 - 自签名构建通常无法通过 2FAS 官方 Google Drive OAuth 校验；Google Drive 是否可用取决于你是否注册了自己的 OAuth 客户端与签名 SHA-1。
 - 占位 `google-services.json` 下，Firebase 推送与 Crashlytics 不会正常工作。
-- WebDAV/S3 默认开启 HTTPS；关闭开关后才允许 HTTP 明文端点，请只在可信网络使用。
+- WebDAV/S3 默认开启 HTTPS；地址栏的 `http://`/`https://` 与 HTTPS 开关双向联动，关闭开关后才允许 HTTP 明文端点，请只在可信网络使用。
 - 为支持关闭 HTTPS 后的 HTTP 端点，注入后的 App 启用了允许明文流量的网络安全配置。
 - 不支持自签名证书绕过；请配置受信任证书。
 - 当前应用 ID 为 `com.twofasapp.syncx`，可与官方 2FAS 共存，但不能直接覆盖官方包。

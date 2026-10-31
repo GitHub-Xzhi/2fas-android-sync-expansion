@@ -75,6 +75,8 @@ internal fun SyncxSettingsScreen(
         onBack = { navigator.back() },
         onUpdateWebDav = viewModel::updateWebDav,
         onUpdateS3 = viewModel::updateS3,
+        onToggleWebDavHttps = viewModel::toggleWebDavHttps,
+        onToggleS3Https = viewModel::toggleS3Https,
         onTestConnection = viewModel::testConnection,
         onRequestEnable = viewModel::requestEnable,
         onEnableSync = viewModel::enableSync,
@@ -95,6 +97,8 @@ private fun SyncxSettingsContent(
     onBack: () -> Unit = {},
     onUpdateWebDav: ((WebDavConfig) -> WebDavConfig) -> Unit = {},
     onUpdateS3: ((S3Config) -> S3Config) -> Unit = {},
+    onToggleWebDavHttps: (Boolean) -> Unit = {},
+    onToggleS3Https: (Boolean) -> Unit = {},
     onTestConnection: () -> Unit = {},
     onRequestEnable: () -> Unit = {},
     onEnableSync: () -> Unit = {},
@@ -145,9 +149,7 @@ private fun SyncxSettingsContent(
                 item {
                     HttpsSwitch(
                         checked = uiState.webDav.useHttps,
-                        onToggle = { checked ->
-                            onUpdateWebDav { it.copy(useHttps = checked) }
-                        },
+                        onToggle = onToggleWebDavHttps,
                     )
                 }
             } else {
@@ -169,9 +171,7 @@ private fun SyncxSettingsContent(
                 item {
                     HttpsSwitch(
                         checked = uiState.s3.useHttps,
-                        onToggle = { checked ->
-                            onUpdateS3 { it.copy(useHttps = checked) }
-                        },
+                        onToggle = onToggleS3Https,
                     )
                 }
 

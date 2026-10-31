@@ -151,22 +151,48 @@ internal class SyncxSettingsViewModel(
         }
     }
 
+    // 编辑 WebDAV 表单。地址显式写了 http(s):// 时以它为准，开关跟着地址走。
     fun updateWebDav(transform: (WebDavConfig) -> WebDavConfig) {
-        uiState.update {
-            it.copy(
-                webDav = transform(it.webDav),
+        uiState.update { state ->
+            val next = transform(state.webDav)
+
+            state.copy(
+                webDav = next.copy(useHttps = SyncxValidator.schemeOf(next.serverUrl) ?: next.useHttps),
                 testResult = null,
                 validationError = null,
             )
         }
     }
 
-    fun updateS3(transform: (S3Config) -> S3Config) {
-        uiState.update {
+    // 切换 HTTPS 开关时把 scheme 直接写进地址栏，显示的就是实际请求用的地址。
+    fun toggleWebDavHttps(useHttps: Boolean) {
+        updateWebDav {
             it.copy(
-                s3 = transform(it.s3),
+                serverUrl = SyncxValidator.withScheme(it.serverUrl, useHttps),
+                useHttps = useHttps,
+            )
+        }
+    }
+
+    // 编辑 S3 表单，scheme 与开关的联动规则同 WebDAV。
+    fun updateS3(transform: (S3Config) -> S3Config) {
+        uiState.update { state ->
+            val next = transform(state.s3)
+
+            state.copy(
+                s3 = next.copy(useHttps = SyncxValidator.schemeOf(next.endpoint) ?: next.useHttps),
                 testResult = null,
                 validationError = null,
+            )
+        }
+    }
+
+    // 与 WebDAV 同理：开关变化直接反映到地址栏的 scheme 上。
+    fun toggleS3Https(useHttps: Boolean) {
+        updateS3 {
+            it.copy(
+                endpoint = SyncxValidator.withScheme(it.endpoint, useHttps),
+                useHttps = useHttps,
             )
         }
     }
