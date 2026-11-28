@@ -902,7 +902,7 @@ private fun CloudFileRow(
             val meta = listOfNotNull(
                 file.lastModifiedMillis?.let(::formatFileDate),
                 file.sizeBytes?.let(::formatFileSize),
-            ).joinToString(separator = " · ")
+            ).joinToString(separator = " ")
 
             if (meta.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(2.dp))
@@ -969,7 +969,7 @@ private fun operationBody(message: SyncxOperationMessage): String {
 }
 
 private fun formatFileDate(millis: Long): String {
-    return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(millis))
+    return SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(millis))
 }
 
 private fun formatFileSize(bytes: Long): String {
