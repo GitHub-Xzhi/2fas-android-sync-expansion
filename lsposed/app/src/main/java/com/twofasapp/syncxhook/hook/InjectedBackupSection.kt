@@ -1,7 +1,6 @@
 package com.twofasapp.syncxhook.hook
 
 import android.content.Context
-import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Composer
 import androidx.compose.runtime.remember
@@ -13,6 +12,7 @@ import com.twofasapp.syncxhook.R
 
 // 注入到官方备份页的扩展同步区块：
 // 「其他同步方式」标题 + WebDAV/S3 配置行 + 同步设置入口（对齐变体 BackupScreen）。
+// 点击后不跳转模块 App，而是在官方进程内打开对应界面（见 HostSyncxOverlay）。
 // 由 UiEntryHook 在宿主 OptionHeader("本地备份") 渲染前调用，复用宿主设计组件。
 @Composable
 fun InjectedBackupSection(composer: Composer, changed: Int) {
@@ -25,38 +25,29 @@ fun InjectedBackupSection(composer: Composer, changed: Int) {
         title = moduleContext.getString(R.string.syncx_entry_webdav_title),
         subtitle = moduleContext.getString(R.string.syncx_backup_entry_subtitle),
         icon = MdtIcons.CloudUpload,
-        onClick = { openModuleScreen(context, "com.twofasapp.syncxhook.ui.SettingsActivity", "provider", "WEBDAV") },
+        onClick = { HostOverlayState.open(HostOverlayState.WebDav) },
     )
 
     OptionEntry(
         title = moduleContext.getString(R.string.syncx_entry_s3_title),
         subtitle = moduleContext.getString(R.string.syncx_backup_entry_subtitle),
         icon = MdtIcons.CloudUpload,
-        onClick = { openModuleScreen(context, "com.twofasapp.syncxhook.ui.SettingsActivity", "provider", "S3") },
+        onClick = { HostOverlayState.open(HostOverlayState.S3) },
     )
 
     OptionEntry(
         title = moduleContext.getString(R.string.syncx_settings_title),
         icon = MdtIcons.Settings,
-        onClick = { openModuleScreen(context, "com.twofasapp.syncxhook.ui.BackupSettingsActivity", null, null) },
+        onClick = { HostOverlayState.open(HostOverlayState.Settings) },
     )
+
+    // 入口点击后在宿主进程内全屏渲染扩展界面。
+    if (HostOverlayState.isOpen) {
+        HostSyncxOverlay(route = HostOverlayState.route, onClose = { HostOverlayState.close() })
+    }
 }
 
 // 读取模块 App 的资源：跟随宿主当前语言，保证注入文案与官方界面一致。
 private fun moduleContext(context: Context): Context {
     return context.createPackageContext("com.twofasapp.syncxhook", 0)
-}
-
-private fun openModuleScreen(context: Context, className: String, extraKey: String?, extraValue: String?) {
-    runCatching {
-        val intent = Intent().apply {
-            setClassName("com.twofasapp.syncxhook", className)
-            if (extraKey != null && extraValue != null) {
-                putExtra(extraKey, extraValue)
-            }
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-
-        context.startActivity(intent)
-    }
 }
