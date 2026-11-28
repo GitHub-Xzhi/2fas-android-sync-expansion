@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">2FAS SyncX Hook</string>
+
+    <!-- 注入官方备份页的入口文案（与主仓库 i18n/syncx.json 保持一致） -->
+    <string name="syncx_entry_header">Other sync methods</string>
+    <string name="syncx_entry_webdav_title">WebDAV Sync</string>
+    <string name="syncx_entry_s3_title">S3 Sync</string>
+    <string name="syncx_backup_entry_subtitle">Sync the encrypted backup to your own storage</string>
+    <string name="syncx_settings_title">Sync settings</string>
+
+    <!-- 模块 App 界面 -->
+    <string name="hook_note">LSPosed 模块已安装。请在 LSPosed 管理器中勾选本模块并重启，随后在官方 2FAS 的备份页即可看到扩展同步入口。</string>
+    <string name="hook_provider_webdav">WebDAV 同步</string>
+    <string name="hook_provider_s3">S3 同步</string>
+    <string name="hook_provider_webdav_desc">Nextcloud、群晖、Alist 或任何标准 WebDAV 服务</string>
+    <string name="hook_provider_s3_desc">AWS S3、MinIO、Cloudflare R2 或任何兼容 S3 的存储</string>
+</resources>

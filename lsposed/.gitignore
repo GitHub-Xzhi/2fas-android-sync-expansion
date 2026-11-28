@@ -1,0 +1,7 @@
+# 本地构建产物
+.gradle/
+build/
+local.properties
+
+# 本地签名材料（与仓库根目录 local/ 内容一致，构建时按需复制）
+config/
