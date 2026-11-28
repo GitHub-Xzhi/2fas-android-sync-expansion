@@ -6,16 +6,24 @@ import com.twofasapp.data.services.BackupRepository
 import com.twofasapp.data.services.domain.CloudSyncStatus
 import com.twofasapp.data.services.domain.CloudSyncTrigger
 import com.twofasapp.feature.syncx.data.SyncxConfigStore
+import com.twofasapp.feature.syncx.data.SyncxProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.update
+
+internal data class SyncxProviderStatusRow(
+    val provider: SyncxProvider,
+    val enabled: Boolean,
+    val lastSyncMillis: Long,
+)
 
 internal data class SyncxBackupSettingsUiState(
     val syncActive: Boolean = false,
     val account: String = "",
     val encrypted: Boolean = false,
     val lastSyncMillis: Long = 0,
+    val providerRows: List<SyncxProviderStatusRow> = emptyList(),
     val syncStatus: CloudSyncStatus = CloudSyncStatus.Default,
     val pass: String? = null,
     val showSetPasswordDialog: Boolean = false,
@@ -43,16 +51,33 @@ internal class SyncxBackupSettingsViewModel(
                 backupRepository.observeCloudSyncStatus(),
             ) { config, cloudStatus, syncStatus -> Triple(config, cloudStatus, syncStatus) }
                 .collect { (config, cloudStatus, syncStatus) ->
-                    val provider = config.providerFromAccount(cloudStatus.account)
-                    val scopedActive = cloudStatus.active && config.enabled && provider != null
+                    val normalized = config.normalized()
+                    val anyActive = normalized.enabledProviders().isNotEmpty()
+                    val statusProvider = normalized.providerFromAccount(cloudStatus.account)
+                    val statusOwned = anyActive && statusProvider != null
+                    val latestSync = maxOf(
+                        normalized.webDavLastSyncMillis.takeIf { normalized.webDavEnabled } ?: 0L,
+                        normalized.s3LastSyncMillis.takeIf { normalized.s3Enabled } ?: 0L,
+                    )
+                    val providerRows = SyncxProvider.entries.map { target ->
+                        SyncxProviderStatusRow(
+                            provider = target,
+                            enabled = normalized.isEnabled(target),
+                            lastSyncMillis = when (target) {
+                                SyncxProvider.WEBDAV -> normalized.webDavLastSyncMillis
+                                SyncxProvider.S3 -> normalized.s3LastSyncMillis
+                            },
+                        )
+                    }
 
                     uiState.update {
                         it.copy(
-                            syncActive = scopedActive,
-                            account = if (scopedActive) cloudStatus.account.orEmpty() else "",
-                            encrypted = scopedActive && cloudStatus.encrypted,
-                            lastSyncMillis = if (scopedActive) cloudStatus.lastSyncMillis else 0L,
-                            syncStatus = if (scopedActive) syncStatus else CloudSyncStatus.Default,
+                            syncActive = anyActive,
+                            account = if (anyActive) normalized.accountLabel() else "",
+                            encrypted = statusOwned && cloudStatus.encrypted,
+                            lastSyncMillis = if (anyActive) latestSync else 0L,
+                            providerRows = providerRows,
+                            syncStatus = if (anyActive) syncStatus else CloudSyncStatus.Default,
                         )
                     }
                 }
