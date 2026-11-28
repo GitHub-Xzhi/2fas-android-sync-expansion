@@ -465,7 +465,7 @@ private fun FormField(
     )
 }
 
-// 状态区同时显示扩展同步和 Google Drive 的当前生效情况，避免两个入口状态不一致。
+// 状态区只展示当前页面提供方自己的同步状态，另一个提供方生效时显示未启用。
 @Composable
 private fun StatusBlock(uiState: SyncxSettingsUiState) {
     val lastSyncMillis = uiState.cloudStatus?.lastSyncMillis ?: 0L
@@ -492,7 +492,6 @@ private fun StatusBlock(uiState: SyncxSettingsUiState) {
             is CloudSyncStatus.Default -> stringResource(R.string.syncx_status_waiting)
         }
 
-        uiState.googleDriveActive -> stringResource(R.string.syncx_status_google)
         else -> stringResource(R.string.syncx_status_inactive)
     }
 
@@ -517,15 +516,6 @@ private fun StatusBlock(uiState: SyncxSettingsUiState) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = stringResource(R.string.syncx_remote_label, account.orEmpty()),
-                style = MdtTheme.typo.xs.normal,
-                color = MdtTheme.color.onSurfaceVariant,
-            )
-        }
-
-        if (uiState.googleDriveActive && account.isNullOrBlank().not()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = account.orEmpty(),
                 style = MdtTheme.typo.xs.normal,
                 color = MdtTheme.color.onSurfaceVariant,
             )
