@@ -35,6 +35,7 @@ internal class SyncxBackupSettingsViewModel(
     private val backupRepository: BackupRepository,
     private val configStore: SyncxConfigStore,
     private val storeFactory: CloudStoreFactory,
+    private val passwordStore: SyncxBackupPasswordStore,
 ) : ViewModel() {
 
     val uiState = MutableStateFlow(SyncxBackupSettingsUiState())
@@ -66,7 +67,7 @@ internal class SyncxBackupSettingsViewModel(
         }
 
         launchScoped {
-            backupRepository.observePasswordForCloudSync().collect { pass ->
+            passwordStore.observePassword().collect { pass ->
                 uiState.update { it.copy(pass = pass) }
             }
         }
@@ -87,8 +88,9 @@ internal class SyncxBackupSettingsViewModel(
     fun setPassword(password: String) {
         if (uiState.value.syncActive) {
             backupRepository.dispatchCloudSync(CloudSyncTrigger.SetPassword, password)
+            passwordStore.setPassword(null)
         } else {
-            backupRepository.setPasswordForCloudSync(password)
+            passwordStore.setPassword(password)
         }
 
         uiState.update { it.copy(showSetPasswordDialog = false) }
@@ -97,8 +99,8 @@ internal class SyncxBackupSettingsViewModel(
     fun removePassword(password: String) {
         launchScoped {
             if (uiState.value.syncActive.not()) {
-                if (password == uiState.value.pass) {
-                    backupRepository.setPasswordForCloudSync(null)
+                if (password == passwordStore.currentPassword()) {
+                    passwordStore.setPassword(null)
                     uiState.update { it.copy(showRemovePasswordDialog = false, passwordError = false) }
                 } else {
                     uiState.update { it.copy(passwordError = true) }
@@ -108,6 +110,7 @@ internal class SyncxBackupSettingsViewModel(
 
             if (backupRepository.checkCloudBackupPassword(password)) {
                 backupRepository.dispatchCloudSync(CloudSyncTrigger.RemovePassword, password)
+                passwordStore.setPassword(null)
                 uiState.update { it.copy(showRemovePasswordDialog = false, passwordError = false) }
             } else {
                 uiState.update { it.copy(passwordError = true) }

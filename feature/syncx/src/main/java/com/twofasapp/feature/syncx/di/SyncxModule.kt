@@ -8,6 +8,7 @@ import com.twofasapp.feature.syncx.data.RoutedGoogleDrive
 import com.twofasapp.feature.syncx.data.SyncxActiveProviderTracker
 import com.twofasapp.feature.syncx.data.SyncxConfigStore
 import com.twofasapp.feature.syncx.data.createSyncxHttpClient
+import com.twofasapp.feature.syncx.ui.SyncxBackupPasswordStore
 import com.twofasapp.feature.syncx.ui.SyncxBackupSettingsViewModel
 import com.twofasapp.feature.syncx.ui.SyncxSettingsViewModel
 import org.koin.android.ext.koin.androidContext
@@ -22,6 +23,7 @@ class SyncxModule : KoinModule {
 
         single { SyncxConfigStore(androidContext(), get<Dispatchers>().io) }
         single { SyncxActiveProviderTracker(androidContext(), get(), get<Dispatchers>().io) }
+        single { SyncxBackupPasswordStore() }
         single {
             CloudStoreFactory(
                 httpClient = get(named(SyncxHttpClientQualifier)),

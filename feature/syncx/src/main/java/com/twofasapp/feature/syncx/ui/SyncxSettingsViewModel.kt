@@ -70,6 +70,7 @@ internal class SyncxSettingsViewModel(
     private val storeFactory: CloudStoreFactory,
     private val tracker: SyncxActiveProviderTracker,
     private val backupRepository: BackupRepository,
+    private val passwordStore: SyncxBackupPasswordStore,
 ) : ViewModel() {
 
     val uiState = MutableStateFlow(SyncxSettingsUiState())
@@ -278,7 +279,12 @@ internal class SyncxSettingsViewModel(
                 configStore.save(normalized)
                 backupRepository.setCloudSyncActive(normalized.accountLabel(normalized.provider))
                 tracker.markActive(normalized.provider)
-                backupRepository.dispatchCloudSync(CloudSyncTrigger.FirstConnect, password = null)
+                // 使用扩展同步设置页预置的密码；它只属于 WebDAV/S3，不会读取 Google Drive 的密码。
+                backupRepository.dispatchCloudSync(
+                    CloudSyncTrigger.FirstConnect,
+                    password = passwordStore.currentPassword(),
+                )
+                passwordStore.setPassword(null)
 
                 uiState.update {
                     it.copy(
@@ -317,6 +323,7 @@ internal class SyncxSettingsViewModel(
                 configStore.save(savedConfig.copy(enabled = false))
                 backupRepository.setCloudSyncNotConfigured()
                 backupRepository.publishCloudSyncStatus(CloudSyncStatus.Default)
+                passwordStore.setPassword(null)
 
                 uiState.update {
                     it.copy(

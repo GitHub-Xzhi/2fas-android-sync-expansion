@@ -423,6 +423,54 @@ def patch_wipe_work(upstream: Upstream) -> None:
     )
 
 
+def patch_provider_key_scope(upstream: Upstream) -> None:
+    """切换同步提供方时清掉上一个提供方的远端密钥，避免密码与密钥串用。"""
+    relative = "data/services/src/main/java/com/twofasapp/data/services/BackupRepositoryImpl.kt"
+
+    old_set_active = "\n".join(
+        [
+            "    override suspend fun setCloudSyncActive(email: String) {",
+            '        Flog.persist(tag = "Backup", message = "Cloud sync turned on")',
+            "        local.setRemoteBackupStatus(",
+            "            RemoteBackupStatusEntity(",
+            "                syncProvider = RemoteBackupStatusEntity.SyncProvider.GOOGLE_DRIVE,",
+            "                state = RemoteBackupStatusEntity.State.ACTIVE,",
+            "                account = email,",
+            "                schemaVersion = BackupContent.CurrentSchema,",
+            "            ),",
+            "        )",
+            "    }",
+        ]
+    )
+
+    new_set_active = "\n".join(
+        [
+            "    override suspend fun setCloudSyncActive(email: String) {",
+            '        Flog.persist(tag = "Backup", message = "Cloud sync turned on")',
+            "        local.setRemoteBackupStatus(",
+            "            RemoteBackupStatusEntity(",
+            "                syncProvider = RemoteBackupStatusEntity.SyncProvider.GOOGLE_DRIVE,",
+            "                state = RemoteBackupStatusEntity.State.ACTIVE,",
+            "                account = email,",
+            "                schemaVersion = BackupContent.CurrentSchema,",
+            "            ),",
+            "        )",
+            "        // 提供方切换后不能沿用上一端的远端密钥，密码需要按当前提供方重新确认。",
+            "        local.deleteRemoteBackupKey()",
+            "    }",
+        ]
+    )
+
+    replace_once(
+        upstream,
+        relative,
+        old_set_active,
+        new_set_active,
+        "BackupRepositoryImpl provider key scope",
+        lambda content: "提供方切换后不能沿用上一端的远端密钥" in content,
+    )
+
+
 def patch_navigation(upstream: Upstream) -> None:
     """注册带 provider 参数的配置页路由。"""
     replace_once(
@@ -694,6 +742,7 @@ def main() -> None:
     patch_koin(upstream)
     patch_cloud_module(upstream)
     patch_wipe_work(upstream)
+    patch_provider_key_scope(upstream)
     patch_navigation(upstream)
     patch_backup_scope(upstream)
     patch_backup_screen(upstream)
