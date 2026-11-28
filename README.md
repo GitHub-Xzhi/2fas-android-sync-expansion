@@ -42,6 +42,7 @@ S3 · bucket/2fas/2fas-backup-v4.json
 .github/workflows/build.yml   GitHub Actions 构建与发布
 ci/google-services.json        本地/CI 可构建的占位 Firebase 配置
 feature/syncx/                 新增 WebDAV/S3 模块
+lsposed/                       独立 LSPosed 模块工程（syncxhook）
 i18n/syncx.json                19 种语言的字符串源
 scripts/inject.mjs             锚点注入脚本
 local/                         本地签名材料，不提交
@@ -192,7 +193,7 @@ base64 -w0 local/release_upload.jks > local/release_upload.b64
 工作流触发方式：
 
 - 每天定时检查上游最新稳定 Tag。
-- 工作流只执行 `:app:assembleRelease`，不运行单元测试。
+- 工作流执行 syncx 的 `:app:assembleRelease` 与 lsposed 模块的 `:app:assembleRelease`，不运行单元测试。
 - 手动运行，可指定 `upstream_ref`：
   - 留空：最新稳定 Tag
   - `develop`：上游开发分支
@@ -201,6 +202,80 @@ base64 -w0 local/release_upload.jks > local/release_upload.b64
 - 推送到 `main` 时执行构建，但不发布 Release。
 
 如果同一上游版本与同一扩展提交已经发布过，定时任务会跳过重复构建。
+
+每次构建会同时产出两个 APK：
+
+- `2FAS-SyncX-*.apk`：应用 ID `com.twofasapp.syncx`，可与官方 2FAS 共存。
+- `2FAS-SyncXHook-*.apk`：应用 ID `com.twofasapp.syncxhook`，LSPosed 模块，把同样的同步扩展注入官方 `com.twofasapp`。
+
+两个 APK 共用同一套签名 Secrets，模块工程从 `lsposed/config/` 读取签名材料（CI 构建时写入，本地构建见下文）。
+
+## LSPosed 模块（SyncXHook）
+
+### 定位
+
+`lsposed/` 是独立的 Gradle 工程，产出 LSPosed 模块 `com.twofasapp.syncxhook`。它不改动官方 APK，而是在运行时通过 Hook 把 `feature/syncx` 的 WebDAV/S3 同步能力注入到官方 `com.twofasapp`（Play 版 6.1.0）。官方包与 Play 商店安装完全不受影响，模块停用即回到原始行为。
+
+### 原理
+
+```text
+官方 com.twofasapp（Play 版 6.1.0，类名未混淆）
+  │  LSPosed 加载
+  ├─ 数据层 Hook（DI/仓库层，全部为非 Compose 代码）
+  │    Modules.provide()            追加 syncx Koin 模块
+  │    CloudModule.provide()        替换为路由版 GoogleDrive（RoutedGoogleDrive）
+  │    BackupRepositoryImpl         同步状态/账号/远端密钥读写协调
+  │    WipeGoogleDriveWork          清除远端密钥时改走扩展路径
+  │    App.onCreate                 捕获 context、启动状态协调器
+  └─ UI 入口注入（官方备份页）
+       备份页「其他同步方式」区域注入 WebDAV 同步 / S3 同步 / 同步设置
+```
+
+Hook 的全部挂载点位于 DI/数据层，均为普通方法；备份页入口通过 Hook 官方 `OptionHeader` 组合函数注入。配置存储由模块 App 持有（`EncryptedSharedPreferences`），宿主进程经 `ContentProvider`（authority `com.twofasapp.syncxhook.config`）读写，模块 App 通过显式广播向宿主下发「立即同步」等命令。宿主进程内不持久化任何扩展配置，卸载模块即彻底还原。
+
+### 目录结构
+
+```text
+lsposed/
+├── app/           Hook 入口 + 配置/同步设置界面 + ContentProvider
+├── syncx-core/    feature/syncx 数据层的独立副本（public 可见性）
+└── hoststubs/     上游同名同包同签名桩类（compileOnly，父优先类加载下宿主进程命中官方实现）
+```
+
+### 本地构建
+
+前置条件与主工程一致（JDK 17、Android SDK 37）。用模块工程自带的 wrapper 构建：
+
+```bash
+cd lsposed
+./gradlew :app:assembleDebug --no-daemon
+```
+
+Debug APK 输出：`lsposed/app/build/outputs/apk/debug/`。构建 Release 需要签名材料，复制 `local/` 的签名到 `lsposed/config/`（该目录已被 gitignore）：
+
+```bash
+cp local/release_upload.jks lsposed/config/
+cp local/config.properties lsposed/config/
+cd lsposed
+./gradlew :app:assembleRelease --no-daemon
+```
+
+`config.properties` 中可省略 `releaseUpload.storeFile`，默认使用同目录的 `release_upload.jks`。
+
+### 安装与启用
+
+1. 安装模块 APK（应用 ID `com.twofasapp.syncxhook`，图标与官方 2FAS 无关的独立应用）。
+2. 打开 LSPosed 管理器 → 模块 → 启用 SyncXHook，作用域勾选 `com.twofasapp`（系统框架不需要）。
+3. 重启手机或软重启使模块生效。
+4. 打开官方 2FAS，备份页应出现「其他同步方式 → WebDAV 同步 / S3 同步 / 同步设置」。
+
+配置入口：模块 App 本身提供 WebDAV/S3 配置、同步设置与同步状态查看页面；官方 App 备份页注入的入口完成配置后，扩展同步状态会同步回官方备份页显示。
+
+### 适用范围与限制
+
+- Hook 挂载点按上游 `6.1.0`（versionCode `5000041`）的类名/方法名/字段名定位；官方 Play 版该类名未混淆，但上游若在后续版本重构这些符号，模块会静默失配，需要跟进适配。
+- 模块 App 与宿主通过 ContentProvider 共享配置，跨进程数据以宿主进程内存协调器为准，不写宿主私有目录。
+- Google Drive 同步不受影响，与 WebDAV/S3 互不干扰；扩展功能行为与 `com.twofasapp.syncx` 版本一致（含 `2fas-backup-v4.json` 文件名、账号前缀、快照与恢复逻辑）。
 
 ## 使用方式
 
