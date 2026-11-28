@@ -4,4 +4,5 @@ build/
 local.properties
 
 # 本地签名材料（与仓库根目录 local/ 内容一致，构建时按需复制）
-config/
+# 锚定工程根，避免误伤源码包 app/src/main/java/.../config/
+/config/
