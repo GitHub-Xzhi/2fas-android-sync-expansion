@@ -47,6 +47,7 @@ internal data class SyncxSettingsUiState(
     val s3: S3Config = S3Config(),
     val savedConfig: SyncxConfig? = null,
     val isActive: Boolean = false,
+    val providerLastSyncMillis: Long = 0L,
     val rawCloudStatus: CloudBackupStatus? = null,
     val cloudStatus: CloudBackupStatus? = null,
     val syncStatus: CloudSyncStatus = CloudSyncStatus.Default,
@@ -181,6 +182,11 @@ internal class SyncxSettingsViewModel(
                 val statusOwnedByPage = pageActive && activeProvider == provider
                 val scopedCloudStatus = cloudStatus.takeIf { statusOwnedByPage }
                 val scopedSyncStatus = syncStatus.takeIf { pageActive } ?: CloudSyncStatus.Default
+                // 多提供方共用一次同步，但每个提供方有自己的写入时间，页面不能借用对方的。
+                val providerLastSync = when (provider) {
+                    SyncxProvider.WEBDAV -> config.webDavLastSyncMillis
+                    SyncxProvider.S3 -> config.s3LastSyncMillis
+                }
 
                 // 同一个密码错误只弹一次，用户关闭后不被状态流反复拉回弹窗。
                 val passwordErrorKey = if (statusOwnedByPage) {
@@ -209,6 +215,7 @@ internal class SyncxSettingsViewModel(
                     state.copy(
                         savedConfig = config,
                         isActive = pageActive,
+                        providerLastSyncMillis = providerLastSync,
                         rawCloudStatus = cloudStatus,
                         cloudStatus = scopedCloudStatus,
                         syncStatus = scopedSyncStatus,
@@ -420,7 +427,6 @@ internal class SyncxSettingsViewModel(
                     },
                     password = passwordStore.currentPassword(),
                 )
-                passwordStore.setPassword(null)
 
                 uiState.update {
                     it.copy(
@@ -471,7 +477,6 @@ internal class SyncxSettingsViewModel(
                 if (nextConfig.enabledProviders().isEmpty() && googleActive.not()) {
                     backupRepository.setCloudSyncNotConfigured()
                     backupRepository.publishCloudSyncStatus(CloudSyncStatus.Default)
-                    passwordStore.setPassword(null)
                 }
 
                 uiState.update {
@@ -508,7 +513,7 @@ internal class SyncxSettingsViewModel(
             CloudSyncTrigger.AppStart
         }
 
-        backupRepository.dispatchCloudSync(trigger, password = null)
+        backupRepository.dispatchCloudSync(trigger, password = passwordStore.currentPassword())
     }
 
     // 手动备份只额外写一份带时间戳的快照，自动同步仍使用原文件名。
@@ -527,8 +532,14 @@ internal class SyncxSettingsViewModel(
 
             try {
                 val remoteKey = backupRepository.getRemoteBackupKey()
+                val password = passwordStore.currentPassword()
+                // 远端已知是密文却没有密码或密钥时，宁可报错也不能写出一份明文快照。
+                if (password == null && remoteKey.keyEncoded.isBlank() && uiState.value.rawCloudStatus?.encrypted == true) {
+                    showOperation(SyncxOperationKind.BackupFailed, error = CloudStoreError.Configuration)
+                    return@launchScoped
+                }
                 val content = backupRepository.createBackupContentSerialized(
-                    password = passwordStore.currentPassword(),
+                    password = password,
                     keyEncoded = remoteKey.keyEncoded.ifBlank { null },
                     saltEncoded = remoteKey.saltEncoded.ifBlank { null },
                     account = config.accountLabel(config.provider),

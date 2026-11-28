@@ -576,13 +576,16 @@ private fun FormField(
 // 状态区只展示当前页面提供方自己的同步状态，另一个提供方生效时显示未启用。
 @Composable
 private fun StatusBlock(uiState: SyncxSettingsUiState) {
-    val lastSyncMillis = uiState.cloudStatus?.lastSyncMillis ?: 0L
+    val lastSyncMillis = uiState.providerLastSyncMillis
     val statusText = when {
         uiState.loading -> stringResource(R.string.syncx_loading)
         uiState.isActive -> when (val status = uiState.syncStatus) {
             is CloudSyncStatus.Syncing -> stringResource(R.string.syncx_status_syncing)
             is CloudSyncStatus.Error -> {
-                if (status.shouldShowError()) {
+                // 密码错误交给密码弹窗；其余失败必须显示，否则页面会一直像在等待。
+                if (status.error != CloudSyncError.DecryptNoPassword &&
+                    status.error != CloudSyncError.DecryptWrongPassword
+                ) {
                     stringResource(R.string.syncx_status_error, syncErrorMessage(status.error))
                 } else {
                     stringResource(R.string.syncx_status_waiting)
@@ -597,7 +600,13 @@ private fun StatusBlock(uiState: SyncxSettingsUiState) {
                 }
             }
 
-            is CloudSyncStatus.Default -> stringResource(R.string.syncx_status_waiting)
+            is CloudSyncStatus.Default -> {
+                if (lastSyncMillis == 0L) {
+                    stringResource(R.string.syncx_status_waiting)
+                } else {
+                    stringResource(R.string.syncx_status_synced, MdtLocale.formatDuration(millis = lastSyncMillis))
+                }
+            }
         }
 
         else -> stringResource(R.string.syncx_status_inactive)

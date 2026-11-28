@@ -99,11 +99,10 @@ internal class SyncxBackupSettingsViewModel(
     }
 
     fun setPassword(password: String) {
+        // 保留到本次进程结束：设置密码后马上手动备份或启用另一个提供方时，不能退回明文。
+        passwordStore.setPassword(password)
         if (uiState.value.syncActive) {
             backupRepository.dispatchCloudSync(CloudSyncTrigger.SetPassword, password)
-            passwordStore.setPassword(null)
-        } else {
-            passwordStore.setPassword(password)
         }
 
         uiState.update { it.copy(showSetPasswordDialog = false) }
