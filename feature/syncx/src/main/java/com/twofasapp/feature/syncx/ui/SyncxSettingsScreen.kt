@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -694,6 +695,7 @@ private fun ActionsBlock(
         Button(
             text = stringResource(R.string.syncx_test_connection),
             style = ButtonStyle.Outlined,
+            contentColor = Color.Black,
             loading = uiState.testing,
             enabled = actionsEnabled,
             modifier = Modifier.fillMaxWidth(),
@@ -706,6 +708,7 @@ private fun ActionsBlock(
             Button(
                 text = stringResource(R.string.syncx_enable),
                 style = ButtonStyle.Filled,
+                contentColor = Color.Black,
                 loading = uiState.actionInProgress,
                 enabled = actionsEnabled,
                 modifier = Modifier.fillMaxWidth(),
@@ -753,6 +756,7 @@ private fun BackupActionsBlock(
                 Button(
                     text = stringResource(R.string.syncx_backup_now),
                     style = ButtonStyle.Outlined,
+                    contentColor = Color.Black,
                     loading = uiState.backupInProgress,
                     enabled = enabled,
                     modifier = Modifier.weight(1f),
@@ -762,6 +766,7 @@ private fun BackupActionsBlock(
                 Button(
                     text = stringResource(R.string.syncx_sync_now),
                     style = ButtonStyle.Outlined,
+                    contentColor = Color.Black,
                     enabled = syncEnabled,
                     modifier = Modifier.weight(1f),
                     onClick = onSyncNow,
@@ -771,6 +776,7 @@ private fun BackupActionsBlock(
             Button(
                 text = stringResource(R.string.syncx_backup_now),
                 style = ButtonStyle.Outlined,
+                contentColor = Color.Black,
                 loading = uiState.backupInProgress,
                 enabled = enabled,
                 modifier = Modifier.fillMaxWidth(),
@@ -783,6 +789,7 @@ private fun BackupActionsBlock(
         Button(
             text = stringResource(R.string.syncx_cloud_files),
             style = ButtonStyle.Outlined,
+            contentColor = Color.Black,
             enabled = enabled,
             modifier = Modifier.fillMaxWidth(),
             onClick = onOpenCloudFiles,
