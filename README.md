@@ -212,7 +212,7 @@ base64 -w0 local/release_upload.jks > local/release_upload.b64
 - **S3 同步**
 - **同步设置**
 
-点击 WebDAV 或 S3 入口会直接进入对应提供方的配置页。新增的“同步设置”是扩展同步自己的页面，用于管理备份密码和删除远端备份；Google Drive 区域原有的“同步设置”保持不变。
+点击 WebDAV 或 S3 入口会直接进入对应提供方的配置页。新增的“同步设置”是扩展同步自己的页面，用于管理备份密码和查看同步状态，不提供删除备份入口；Google Drive 区域原有的“同步设置”保持不变。
 
 ## 上游锚点
 
@@ -241,7 +241,7 @@ base64 -w0 local/release_upload.jks > local/release_upload.b64
 - `%1$s` 占位符一致
 - Android 字符串特殊字符转义
 
-扩展同步使用独立的“同步设置”页面，不覆盖 Google Drive 区域原有的同步设置文案。
+扩展同步使用独立的“同步设置”页面，只展示扩展自己的密码与同步状态，不覆盖 Google Drive 区域原有的同步设置文案。
 
 ## 已知限制
 
