@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -261,10 +263,6 @@ private fun SyncxSettingsContent(
                     onRequestEnable = onRequestEnable,
                     onRequestDisable = onRequestDisable,
                 )
-            }
-
-            item {
-                TextBlock(text = stringResource(R.string.syncx_settings_note))
             }
 
             item {
@@ -708,7 +706,7 @@ private fun ActionsBlock(
             Button(
                 text = stringResource(R.string.syncx_enable),
                 style = ButtonStyle.Filled,
-                contentColor = Color.Black,
+                contentColor = Color.White,
                 loading = uiState.actionInProgress,
                 enabled = actionsEnabled,
                 modifier = Modifier.fillMaxWidth(),
@@ -814,6 +812,7 @@ private fun CloudFilesDialog(
         positive = strings.commonOk,
         onPositiveClick = onClose,
         dismissOnPositive = true,
+        contentScrollable = false,
     ) {
         Column(
             modifier = Modifier
@@ -872,17 +871,27 @@ private fun CloudFilesDialog(
                 )
             } else {
                 Spacer(modifier = Modifier.height(8.dp))
-                uiState.cloudFiles.forEachIndexed { index, file ->
-                    if (index > 0) {
-                        HorizontalDivider()
-                    }
+                // 文件列表单独滚动，说明和刷新按钮固定在上方。
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                ) {
+                    itemsIndexed(
+                        items = uiState.cloudFiles,
+                        key = { _, file -> file.name },
+                    ) { index, file ->
+                        if (index > 0) {
+                            HorizontalDivider()
+                        }
 
-                    CloudFileRow(
-                        file = file,
-                        enabled = enabled,
-                        onRestore = onRestore,
-                        onDelete = onDelete,
-                    )
+                        CloudFileRow(
+                            file = file,
+                            enabled = enabled,
+                            onRestore = onRestore,
+                            onDelete = onDelete,
+                        )
+                    }
                 }
             }
         }
