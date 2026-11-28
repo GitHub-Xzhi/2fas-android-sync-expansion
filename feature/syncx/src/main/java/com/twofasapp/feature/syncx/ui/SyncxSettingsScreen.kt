@@ -1,5 +1,6 @@
 package com.twofasapp.feature.syncx.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -155,6 +158,27 @@ private fun SyncxSettingsContent(
     onConsumeError: () -> Unit = {},
 ) {
     val strings = LocalContext.strings
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val operationMessage = uiState.operationMessage
+    val operationText = operationMessage?.let { operationBody(it) }
+    val testResultText = uiState.testResult?.let { testResultMessage(it) }
+
+    // 备份和恢复结果用底部提示，不再打断当前页面。
+    LaunchedEffect(operationText) {
+        if (operationText != null) {
+            snackbarHostState.showSnackbar(operationText)
+            onConsumeOperationMessage()
+        }
+    }
+
+    // 配置弹窗内的测试结果用 Toast，避免把结果塞回弹窗或关闭弹窗。
+    LaunchedEffect(uiState.testResultVersion) {
+        if (testResultText != null) {
+            Toast.makeText(context, testResultText, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     val titleRes = if (uiState.provider == SyncxProvider.WEBDAV) {
         R.string.syncx_title_webdav
     } else {
@@ -162,6 +186,7 @@ private fun SyncxSettingsContent(
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = stringResource(titleRes),
@@ -369,24 +394,6 @@ private fun SyncxSettingsContent(
             confirmRequired = false,
             onPositive = onRestorePasswordSubmit,
             onNegative = onDismissRestorePassword,
-        )
-    }
-
-    uiState.operationMessage?.let { message ->
-        InfoDialog(
-            onDismissRequest = onConsumeOperationMessage,
-            title = operationTitle(message),
-            body = operationBody(message),
-            icon = when (message.kind) {
-                SyncxOperationKind.BackupSuccess,
-                SyncxOperationKind.RestoreSuccess,
-                SyncxOperationKind.DeleteSuccess,
-                -> MdtIcons.CloudUpload
-
-                else -> MdtIcons.CloudOff
-            },
-            positive = strings.commonOk,
-            onPositive = onConsumeOperationMessage,
         )
     }
 
@@ -644,33 +651,14 @@ private fun StatusBlock(uiState: SyncxSettingsUiState) {
             )
         }
 
-        uiState.testResult?.let { result ->
-            Spacer(modifier = Modifier.height(12.dp))
-
-            when (result) {
-                is SyncxTestUiResult.Success -> Text(
-                    text = stringResource(R.string.syncx_test_ok),
-                    style = MdtTheme.typo.xs.normal,
-                    color = MdtTheme.color.primary,
-                )
-
-                is SyncxTestUiResult.Failure -> {
-                    Text(
-                        text = stringResource(R.string.syncx_test_failed, cloudErrorMessage(result.error)),
-                        style = MdtTheme.typo.xs.normal,
-                        color = MdtTheme.color.error,
-                    )
-
-                    result.detail?.let { detail ->
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = detail,
-                            style = MdtTheme.typo.xs3.normal,
-                            color = MdtTheme.color.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
+@Composable
+private fun testResultMessage(result: SyncxTestUiResult): String {
+    return when (result) {
+        is SyncxTestUiResult.Success -> stringResource(R.string.syncx_test_ok)
+        is SyncxTestUiResult.Failure -> {
+            val failed = stringResource(R.string.syncx_test_failed, cloudErrorMessage(result.error))
+            val detail = result.detail?.takeIf { it.isNotBlank() }
+            if (detail == null) failed else "$failed\n$detail"
         }
     }
 }
@@ -970,18 +958,6 @@ private fun CloudFileRow(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun operationTitle(message: SyncxOperationMessage): String {
-    return when (message.kind) {
-        SyncxOperationKind.BackupSuccess -> stringResource(R.string.syncx_backup_success_title)
-        SyncxOperationKind.BackupFailed -> stringResource(R.string.syncx_backup_failed_title)
-        SyncxOperationKind.RestoreSuccess -> stringResource(R.string.syncx_restore_success_title)
-        SyncxOperationKind.RestoreFailed -> stringResource(R.string.syncx_restore_failed_title)
-        SyncxOperationKind.DeleteSuccess -> stringResource(R.string.syncx_delete_success_title)
-        SyncxOperationKind.DeleteFailed -> stringResource(R.string.syncx_delete_failed_title)
     }
 }
 

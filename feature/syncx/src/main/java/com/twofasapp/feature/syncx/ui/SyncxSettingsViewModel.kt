@@ -51,6 +51,7 @@ internal data class SyncxSettingsUiState(
     val testing: Boolean = false,
     val actionInProgress: Boolean = false,
     val testResult: SyncxTestUiResult? = null,
+    val testResultVersion: Int = 0,
     val validationError: SyncxValidationError? = null,
     val error: SyncxUiError? = null,
     val showEnableConfirm: Boolean = false,
@@ -326,6 +327,7 @@ internal class SyncxSettingsViewModel(
             uiState.update {
                 it.copy(
                     testing = false,
+                    testResultVersion = it.testResultVersion + 1,
                     testResult = when {
                         result == null -> SyncxTestUiResult.Failure(CloudStoreError.Configuration, null)
                         result.success -> SyncxTestUiResult.Success
