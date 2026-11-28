@@ -9,6 +9,7 @@ import com.twofasapp.data.services.ServicesRepository
 import com.twofasapp.data.services.domain.BackupContent
 import com.twofasapp.data.services.domain.CloudBackupStatus
 import com.twofasapp.data.services.domain.CloudSyncError
+import com.twofasapp.data.services.domain.CloudSyncAccounts
 import com.twofasapp.data.services.domain.CloudSyncStatus
 import com.twofasapp.data.services.domain.CloudSyncTrigger
 import com.twofasapp.data.services.exceptions.DecryptWrongPassword
@@ -46,6 +47,7 @@ internal data class SyncxSettingsUiState(
     val s3: S3Config = S3Config(),
     val savedConfig: SyncxConfig? = null,
     val isActive: Boolean = false,
+    val rawCloudStatus: CloudBackupStatus? = null,
     val cloudStatus: CloudBackupStatus? = null,
     val syncStatus: CloudSyncStatus = CloudSyncStatus.Default,
     val testing: Boolean = false,
@@ -76,9 +78,9 @@ internal data class SyncxSettingsUiState(
     val restorePasswordError: Boolean = false,
     val operationMessage: SyncxOperationMessage? = null,
 ) {
-    fun toConfig(enabled: Boolean): SyncxConfig {
-        return SyncxConfig(
-            enabled = enabled,
+    fun draftConfig(): SyncxConfig {
+        val saved = savedConfig ?: SyncxConfig()
+        return saved.copy(
             provider = provider,
             webDav = webDav,
             s3 = s3,
@@ -169,18 +171,19 @@ internal class SyncxSettingsViewModel(
                 val syncStatus = snapshot.syncStatus
                 val provider = snapshot.provider
 
-                val activeProvider = if (cloudStatus.active && config.enabled) {
+                val activeProvider = if (cloudStatus.active) {
                     config.providerFromAccount(cloudStatus.account)
                 } else {
                     null
                 }
-                // 当前页面只认自己的提供方；另一个提供方生效时不借用它的状态和按钮。
-                val pageActive = activeProvider == provider
-                val scopedCloudStatus = cloudStatus.takeIf { pageActive }
+                // 当前页面是否启用只看自己的开关；两个扩展提供方可以同时生效。
+                val pageActive = config.isEnabled(provider)
+                val statusOwnedByPage = pageActive && activeProvider == provider
+                val scopedCloudStatus = cloudStatus.takeIf { statusOwnedByPage }
                 val scopedSyncStatus = syncStatus.takeIf { pageActive } ?: CloudSyncStatus.Default
 
                 // 同一个密码错误只弹一次，用户关闭后不被状态流反复拉回弹窗。
-                val passwordErrorKey = if (pageActive) {
+                val passwordErrorKey = if (statusOwnedByPage) {
                     (syncStatus as? CloudSyncStatus.Error)
                         ?.takeIf { it.error == CloudSyncError.DecryptNoPassword || it.error == CloudSyncError.DecryptWrongPassword }
                         ?.let { it.trigger to it.error }
@@ -206,10 +209,11 @@ internal class SyncxSettingsViewModel(
                     state.copy(
                         savedConfig = config,
                         isActive = pageActive,
+                        rawCloudStatus = cloudStatus,
                         cloudStatus = scopedCloudStatus,
                         syncStatus = scopedSyncStatus,
-                        showPasswordDialog = pageActive && (state.showPasswordDialog || showPasswordDialog),
-                        passwordError = if (pageActive && showPasswordDialog.not()) state.passwordError else false,
+                        showPasswordDialog = statusOwnedByPage && (state.showPasswordDialog || showPasswordDialog),
+                        passwordError = if (statusOwnedByPage && showPasswordDialog.not()) state.passwordError else false,
                     )
                 }
             }
@@ -304,7 +308,7 @@ internal class SyncxSettingsViewModel(
     // 测试只验证当前草稿，不落盘；保存按钮负责持久化。
     fun testConnection() {
         val selectedProvider = uiState.value.provider
-        val draft = validatedConfig(uiState.value.toConfig(enabled = false)) ?: return
+        val draft = validatedConfig(uiState.value.draftConfig()) ?: return
 
         launchScoped {
             uiState.update {
@@ -343,7 +347,7 @@ internal class SyncxSettingsViewModel(
     fun saveConfig() {
         val current = uiState.value.savedConfig
         val draft = validatedConfig(
-            uiState.value.toConfig(enabled = current?.enabled == true)
+            uiState.value.draftConfig()
                 .copy(provider = current?.provider ?: uiState.value.provider),
         ) ?: return
 
@@ -377,30 +381,43 @@ internal class SyncxSettingsViewModel(
     }
 
     fun requestEnable() {
-        val normalized = validatedConfig(uiState.value.toConfig(enabled = true)) ?: return
+        val targetProvider = uiState.value.provider
+        val normalized = validatedConfig(
+            uiState.value.draftConfig().withEnabled(targetProvider, true),
+        ) ?: return
 
         uiState.update {
             it.copy(
                 showEnableConfirm = true,
-                pendingAccountLabel = normalized.accountLabel(normalized.provider),
+                pendingAccountLabel = normalized.accountLabel(targetProvider),
             )
         }
     }
 
-    // 先保存并标记 account，再触发同步；顺序反了会被路由判成 Google Drive。
+    // 启用一个提供方不会关掉另一个；已有同步在跑时保持原 account，避免重置远端密钥。
     fun enableSync() {
-        val normalized = validatedConfig(uiState.value.toConfig(enabled = true)) ?: return
+        val targetProvider = uiState.value.provider
+        val normalized = validatedConfig(
+            uiState.value.draftConfig().withEnabled(targetProvider, true),
+        ) ?: return
 
         launchScoped {
             uiState.update { it.copy(actionInProgress = true, showEnableConfirm = false, error = null) }
 
             try {
+                val anotherSyncActive = uiState.value.rawCloudStatus?.active == true
                 configStore.save(normalized)
-                backupRepository.setCloudSyncActive(normalized.accountLabel(normalized.provider))
-                tracker.markActive(normalized.provider)
+                if (anotherSyncActive.not()) {
+                    backupRepository.setCloudSyncActive(normalized.accountLabel(targetProvider))
+                }
+                tracker.markActive(targetProvider)
                 // 使用扩展同步设置页预置的密码；它只属于 WebDAV/S3，不会读取 Google Drive 的密码。
                 backupRepository.dispatchCloudSync(
-                    CloudSyncTrigger.FirstConnect,
+                    trigger = if (anotherSyncActive) {
+                        CloudSyncTrigger.AppStart
+                    } else {
+                        CloudSyncTrigger.FirstConnect
+                    },
                     password = passwordStore.currentPassword(),
                 )
                 passwordStore.setPassword(null)
@@ -431,26 +448,36 @@ internal class SyncxSettingsViewModel(
         uiState.update { it.copy(showDisableConfirm = true) }
     }
 
-    // 停用只清同步状态，不删除云端文件。
+    // 停用只关闭当前提供方的开关，不删除云端文件，也不影响另一个扩展提供方或 Google Drive。
     fun disableSync() {
         val savedConfig = uiState.value.savedConfig ?: return
         if (uiState.value.isActive.not()) {
             return
         }
 
+        val targetProvider = uiState.value.provider
+        val nextConfig = savedConfig.withEnabled(targetProvider, false)
+
         launchScoped {
             uiState.update { it.copy(actionInProgress = true, showDisableConfirm = false, error = null) }
 
             try {
-                configStore.save(savedConfig.copy(enabled = false))
-                backupRepository.setCloudSyncNotConfigured()
-                backupRepository.publishCloudSyncStatus(CloudSyncStatus.Default)
-                passwordStore.setPassword(null)
+                configStore.save(nextConfig)
+                val rawStatus = uiState.value.rawCloudStatus
+                val googleActive = rawStatus?.active == true && rawStatus.account?.let {
+                    CloudSyncAccounts.isSyncx(it).not()
+                } == true
+
+                if (nextConfig.enabledProviders().isEmpty() && googleActive.not()) {
+                    backupRepository.setCloudSyncNotConfigured()
+                    backupRepository.publishCloudSyncStatus(CloudSyncStatus.Default)
+                    passwordStore.setPassword(null)
+                }
 
                 uiState.update {
                     it.copy(
                         actionInProgress = false,
-                        savedConfig = savedConfig.copy(enabled = false),
+                        savedConfig = nextConfig,
                         showPasswordDialog = false,
                         passwordError = false,
                     )
@@ -475,7 +502,7 @@ internal class SyncxSettingsViewModel(
             return
         }
 
-        val trigger = if ((uiState.value.cloudStatus?.lastSyncMillis ?: 0L) == 0L) {
+        val trigger = if ((uiState.value.rawCloudStatus?.lastSyncMillis ?: 0L) == 0L) {
             CloudSyncTrigger.FirstConnect
         } else {
             CloudSyncTrigger.AppStart

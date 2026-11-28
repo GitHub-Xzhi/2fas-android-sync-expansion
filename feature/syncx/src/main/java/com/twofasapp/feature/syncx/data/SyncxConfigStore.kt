@@ -43,11 +43,12 @@ internal class SyncxConfigStore(
 
     // 保存用 commit，确保启用同步前配置已经落盘。
     suspend fun save(config: SyncxConfig) {
+        val normalized = config.normalized()
         mutex.withLock {
             withContext(io) {
                 val saved = openPreferences()
                     .edit()
-                    .putString(ConfigKey, json.encodeToString(config))
+                    .putString(ConfigKey, json.encodeToString(normalized))
                     .commit()
 
                 if (saved.not()) {
@@ -55,7 +56,7 @@ internal class SyncxConfigStore(
                 }
             }
 
-            configFlow.value = config
+            configFlow.value = normalized
         }
     }
 
@@ -64,7 +65,7 @@ internal class SyncxConfigStore(
             val serialized = openPreferences().getString(ConfigKey, null)
                 ?: return SyncxConfig()
 
-            runCatching { json.decodeFromString<SyncxConfig>(serialized) }
+            runCatching { json.decodeFromString<SyncxConfig>(serialized).normalized() }
                 .getOrElse {
                     Timber.w("SyncX configuration is unreadable (%s)", it::class.simpleName)
                     SyncxConfig()

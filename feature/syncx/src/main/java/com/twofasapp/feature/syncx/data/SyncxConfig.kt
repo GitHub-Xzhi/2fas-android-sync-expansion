@@ -40,14 +40,87 @@ internal data class S3Config(
     val useHttps: Boolean = true,
 )
 
-// 用户保存的扩展同步配置。enabled 只表示是否允许接管同步请求。
+// 用户保存的扩展同步配置。WebDAV 与 S3 各自保存启用状态，可同时开启。
+// enabled/provider 作为旧版本兼容字段保留，保存时会按两个新开关重新归一化。
 @Serializable
 internal data class SyncxConfig(
     val enabled: Boolean = false,
     val provider: SyncxProvider = SyncxProvider.WEBDAV,
+    val webDavEnabled: Boolean = false,
+    val s3Enabled: Boolean = false,
+    val webDavLastSyncMillis: Long = 0L,
+    val s3LastSyncMillis: Long = 0L,
     val webDav: WebDavConfig = WebDavConfig(),
     val s3: S3Config = S3Config(),
 ) {
+    fun isEnabled(target: SyncxProvider): Boolean {
+        return when (target) {
+            SyncxProvider.WEBDAV -> webDavEnabled
+            SyncxProvider.S3 -> s3Enabled
+        }
+    }
+
+    fun enabledProviders(): List<SyncxProvider> {
+        return buildList {
+            if (webDavEnabled) add(SyncxProvider.WEBDAV)
+            if (s3Enabled) add(SyncxProvider.S3)
+        }
+    }
+
+    fun primaryProvider(): SyncxProvider? {
+        return enabledProviders().firstOrNull { it == provider } ?: enabledProviders().firstOrNull()
+    }
+
+    fun withEnabled(target: SyncxProvider, targetEnabled: Boolean): SyncxConfig {
+        val nextWebDavEnabled = if (target == SyncxProvider.WEBDAV) targetEnabled else webDavEnabled
+        val nextS3Enabled = if (target == SyncxProvider.S3) targetEnabled else s3Enabled
+        val nextProvider = when {
+            targetEnabled -> target
+            provider == target && nextWebDavEnabled -> SyncxProvider.WEBDAV
+            provider == target && nextS3Enabled -> SyncxProvider.S3
+            else -> provider
+        }
+
+        return copy(
+            enabled = nextWebDavEnabled || nextS3Enabled,
+            provider = nextProvider,
+            webDavEnabled = nextWebDavEnabled,
+            s3Enabled = nextS3Enabled,
+        )
+    }
+
+    fun withLastSync(target: SyncxProvider, millis: Long): SyncxConfig {
+        return when (target) {
+            SyncxProvider.WEBDAV -> copy(webDavLastSyncMillis = millis)
+            SyncxProvider.S3 -> copy(s3LastSyncMillis = millis)
+        }
+    }
+
+    // 旧配置只有 enabled/provider，读取时迁移成对应的独立开关。
+    fun normalized(): SyncxConfig {
+        var nextWebDavEnabled = webDavEnabled
+        var nextS3Enabled = s3Enabled
+        if (nextWebDavEnabled.not() && nextS3Enabled.not() && enabled) {
+            nextWebDavEnabled = provider == SyncxProvider.WEBDAV
+            nextS3Enabled = provider == SyncxProvider.S3
+        }
+        val anyEnabled = nextWebDavEnabled || nextS3Enabled
+        val nextProvider = when {
+            provider == SyncxProvider.WEBDAV && nextWebDavEnabled -> SyncxProvider.WEBDAV
+            provider == SyncxProvider.S3 && nextS3Enabled -> SyncxProvider.S3
+            nextWebDavEnabled -> SyncxProvider.WEBDAV
+            nextS3Enabled -> SyncxProvider.S3
+            else -> provider
+        }
+
+        return copy(
+            enabled = anyEnabled,
+            provider = nextProvider,
+            webDavEnabled = nextWebDavEnabled,
+            s3Enabled = nextS3Enabled,
+        )
+    }
+
     // 上游把 account 原样显示在同步设置页，这里同时把它当作提供方标记。
     fun accountLabel(provider: SyncxProvider = this.provider): String {
         return when (provider) {

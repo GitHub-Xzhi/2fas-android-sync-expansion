@@ -18,25 +18,23 @@ CloudSync
 
 ```text
 RoutedGoogleDrive
-  ├── Google Drive（未启用扩展同步时）
-  ├── WebDAV
-  └── S3 兼容存储
+  ├── Google Drive（Google Drive 同步启用时）
+  ├── WebDAV（所有已启用的扩展提供方）
+  └── S3 兼容存储（所有已启用的扩展提供方）
 ```
 
-备份内容、加密方式、冲突合并、WorkManager 自动同步仍全部复用上游逻辑。远端文件继续使用：
+备份内容、加密方式、冲突合并、WorkManager 自动同步仍全部复用上游逻辑。一次同步成功后会同时写入所有已启用的目标，各提供方共享同一份备份内容。远端文件继续使用：
 
 ```text
 2fas-backup-v4.json
 ```
 
-扩展同步通过账号前缀识别当前生效的提供方：
+Google Drive、WebDAV 与 S3 的启用开关互相独立，可以同时开启；停用其中一个不会关闭另外两个。账号前缀只用于标记当前主提供方：
 
 ```text
 WebDAV · dav.example.com/2fas/2fas-backup-v4.json
 S3 · bucket/2fas/2fas-backup-v4.json
 ```
-
-因此切换到 Google Drive 后，WebDAV/S3 不会继续劫持同步请求。
 
 ## 仓库结构
 

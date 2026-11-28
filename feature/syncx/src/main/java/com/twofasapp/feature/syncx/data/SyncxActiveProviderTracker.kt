@@ -1,6 +1,7 @@
 package com.twofasapp.feature.syncx.data
 
 import android.content.Context
+import com.twofasapp.data.services.domain.BackupContent
 import com.twofasapp.data.services.domain.CloudSyncAccounts
 import com.twofasapp.data.services.local.BackupLocalSource
 import com.twofasapp.data.services.local.model.RemoteBackupStatusEntity
@@ -24,6 +25,7 @@ internal enum class TrackedProvider {
 internal class SyncxActiveProviderTracker(
     context: Context,
     backupLocalSource: BackupLocalSource,
+    configStore: SyncxConfigStore,
     io: CoroutineDispatcher,
 ) {
     private val preferences = context.applicationContext
@@ -44,6 +46,22 @@ internal class SyncxActiveProviderTracker(
 
                     preferences.edit().putString(ActiveProviderKey, provider.name).apply()
                     Timber.d("SyncX active provider: %s", provider.name)
+                }
+
+                // 关闭 Google Drive 会清空统一状态；若扩展同步仍启用，把状态恢复到扩展提供方。
+                if (status.state == RemoteBackupStatusEntity.State.NOT_CONFIGURED) {
+                    val config = configStore.get().normalized()
+                    val primary = config.primaryProvider()
+                    if (primary != null) {
+                        backupLocalSource.setRemoteBackupStatus(
+                            RemoteBackupStatusEntity(
+                                state = RemoteBackupStatusEntity.State.ACTIVE,
+                                account = config.accountLabel(primary),
+                                schemaVersion = BackupContent.CurrentSchema,
+                            ),
+                        )
+                        Timber.d("SyncX restored active state for %s", primary.name)
+                    }
                 }
             }
         }

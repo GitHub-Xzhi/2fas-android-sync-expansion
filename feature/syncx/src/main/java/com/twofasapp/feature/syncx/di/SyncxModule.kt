@@ -22,7 +22,7 @@ class SyncxModule : KoinModule {
         single(named(SyncxHttpClientQualifier)) { createSyncxHttpClient() }
 
         single { SyncxConfigStore(androidContext(), get<Dispatchers>().io) }
-        single { SyncxActiveProviderTracker(androidContext(), get(), get<Dispatchers>().io) }
+        single { SyncxActiveProviderTracker(androidContext(), get(), get(), get<Dispatchers>().io) }
         single { SyncxBackupPasswordStore() }
         single {
             CloudStoreFactory(
@@ -37,7 +37,7 @@ class SyncxModule : KoinModule {
                 configStore = get(),
                 backupLocalSource = get(),
                 storeFactory = get(),
-                tracker = get(),
+                timeProvider = get(),
                 fallback = get(named(GoogleDriveQualifier)),
             )
         }
