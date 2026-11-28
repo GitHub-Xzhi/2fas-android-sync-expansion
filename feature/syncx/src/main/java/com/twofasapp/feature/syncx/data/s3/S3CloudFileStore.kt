@@ -151,10 +151,14 @@ internal class S3CloudFileStore(
                     }
 
                     val page = parseListPage(body)
-                    page.keys.forEach { key ->
-                        val name = key.substringAfterLast('/')
+                    page.objects.forEach { cloudObject ->
+                        val name = cloudObject.key.substringAfterLast('/')
                         if (SyncxBackupFiles.isManaged(name) && name.startsWith(prefix)) {
-                            files += CloudFileInfo(name)
+                            files += CloudFileInfo(
+                                name = name,
+                                lastModifiedMillis = cloudObject.lastModifiedMillis,
+                                sizeBytes = cloudObject.sizeBytes,
+                            )
                         }
                     }
 
@@ -380,13 +384,28 @@ internal class S3CloudFileStore(
     }
 
     private fun parseListPage(body: String): ListPage {
-        val keys = ContentsRegex.findAll(body).mapNotNull { contents ->
-            KeyRegex.find(contents.groupValues[1])
+        val objects = ContentsRegex.findAll(body).mapNotNull { contents ->
+            val key = KeyRegex.find(contents.groupValues[1])
                 ?.groupValues
                 ?.get(1)
                 ?.let(::xmlUnescape)
                 ?.trim()
                 ?.ifBlank { null }
+                ?: return@mapNotNull null
+
+            CloudListObject(
+                key = key,
+                lastModifiedMillis = LastModifiedRegex.find(contents.groupValues[1])
+                    ?.groupValues
+                    ?.get(1)
+                    ?.trim()
+                    ?.let { value -> runCatching { Instant.parse(value).toEpochMilli() }.getOrNull() },
+                sizeBytes = SizeRegex.find(contents.groupValues[1])
+                    ?.groupValues
+                    ?.get(1)
+                    ?.trim()
+                    ?.toLongOrNull(),
+            )
         }.toList()
 
         val isTruncated = TruncatedRegex.find(body)
@@ -403,7 +422,7 @@ internal class S3CloudFileStore(
             ?.trim()
             ?.ifBlank { null }
 
-        return ListPage(keys = keys, isTruncated = isTruncated, nextToken = nextToken)
+        return ListPage(objects = objects, isTruncated = isTruncated, nextToken = nextToken)
     }
 
     private fun xmlUnescape(value: String): String {
@@ -441,9 +460,15 @@ internal class S3CloudFileStore(
     )
 
     private data class ListPage(
-        val keys: List<String>,
+        val objects: List<CloudListObject>,
         val isTruncated: Boolean,
         val nextToken: String?,
+    )
+
+    private data class CloudListObject(
+        val key: String,
+        val lastModifiedMillis: Long?,
+        val sizeBytes: Long?,
     )
 
     private companion object {
@@ -458,6 +483,14 @@ internal class S3CloudFileStore(
         )
         val KeyRegex = Regex(
             "<(?:[\\w.-]+:)?Key\\b[^>]*>(.*?)</(?:[\\w.-]+:)?Key>",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        val LastModifiedRegex = Regex(
+            "<(?:[\\w.-]+:)?LastModified\\b[^>]*>(.*?)</(?:[\\w.-]+:)?LastModified>",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        val SizeRegex = Regex(
+            "<(?:[\\w.-]+:)?Size\\b[^>]*>(.*?)</(?:[\\w.-]+:)?Size>",
             setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
         )
         val TruncatedRegex = Regex(

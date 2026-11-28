@@ -2,15 +2,28 @@ package com.twofasapp.feature.syncx.ui
 
 import androidx.lifecycle.ViewModel
 import com.twofasapp.common.ktx.launchScoped
+import com.twofasapp.common.time.TimeProvider
 import com.twofasapp.data.services.BackupRepository
+import com.twofasapp.data.services.GroupsRepository
+import com.twofasapp.data.services.ServicesRepository
+import com.twofasapp.data.services.domain.BackupContent
 import com.twofasapp.data.services.domain.CloudBackupStatus
 import com.twofasapp.data.services.domain.CloudSyncError
 import com.twofasapp.data.services.domain.CloudSyncStatus
 import com.twofasapp.data.services.domain.CloudSyncTrigger
+import com.twofasapp.data.services.exceptions.DecryptWrongPassword
+import com.twofasapp.data.services.local.model.isSet
+import com.twofasapp.feature.syncx.data.CloudFileInfo
+import com.twofasapp.feature.syncx.data.CloudListResult
+import com.twofasapp.feature.syncx.data.CloudReadResult
 import com.twofasapp.feature.syncx.data.CloudStoreError
 import com.twofasapp.feature.syncx.data.CloudStoreFactory
+import com.twofasapp.feature.syncx.data.CloudWriteResult
 import com.twofasapp.feature.syncx.data.S3Config
 import com.twofasapp.feature.syncx.data.SyncxActiveProviderTracker
+import com.twofasapp.feature.syncx.data.SyncxBackupFilePrefix
+import com.twofasapp.feature.syncx.data.SyncxBackupFileName
+import com.twofasapp.feature.syncx.data.SyncxBackupFiles
 import com.twofasapp.feature.syncx.data.SyncxConfig
 import com.twofasapp.feature.syncx.data.SyncxConfigStore
 import com.twofasapp.feature.syncx.data.SyncxProvider
@@ -24,6 +37,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.serialization.json.Json
 
 internal data class SyncxSettingsUiState(
     val loading: Boolean = true,
@@ -44,6 +58,21 @@ internal data class SyncxSettingsUiState(
     val pendingAccountLabel: String? = null,
     val showPasswordDialog: Boolean = false,
     val passwordError: Boolean = false,
+    val backupInProgress: Boolean = false,
+    val cloudFilesVisible: Boolean = false,
+    val cloudFilesLoading: Boolean = false,
+    val cloudFiles: List<CloudFileInfo> = emptyList(),
+    val cloudFilesError: CloudStoreError? = null,
+    val cloudFilesErrorDetail: String? = null,
+    val fileActionInProgress: Boolean = false,
+    val deleteCandidate: String? = null,
+    val showDeleteConfirm: Boolean = false,
+    val restoreCandidate: String? = null,
+    val showRestoreConfirm: Boolean = false,
+    val restorePasswordFile: String? = null,
+    val showRestorePasswordDialog: Boolean = false,
+    val restorePasswordError: Boolean = false,
+    val operationMessage: SyncxOperationMessage? = null,
 ) {
     fun toConfig(enabled: Boolean): SyncxConfig {
         return SyncxConfig(
@@ -54,6 +83,22 @@ internal data class SyncxSettingsUiState(
         )
     }
 }
+
+internal enum class SyncxOperationKind {
+    BackupSuccess,
+    BackupFailed,
+    RestoreSuccess,
+    RestoreFailed,
+    DeleteSuccess,
+    DeleteFailed,
+}
+
+internal data class SyncxOperationMessage(
+    val kind: SyncxOperationKind,
+    val fileName: String? = null,
+    val error: CloudStoreError? = null,
+    val detail: String? = null,
+)
 
 internal sealed interface SyncxTestUiResult {
     data object Success : SyncxTestUiResult
@@ -78,10 +123,18 @@ internal class SyncxSettingsViewModel(
     private val storeFactory: CloudStoreFactory,
     private val tracker: SyncxActiveProviderTracker,
     private val backupRepository: BackupRepository,
+    private val servicesRepository: ServicesRepository,
+    private val groupsRepository: GroupsRepository,
+    private val timeProvider: TimeProvider,
     private val passwordStore: SyncxBackupPasswordStore,
 ) : ViewModel() {
 
     val uiState = MutableStateFlow(SyncxSettingsUiState())
+
+    private val backupJson = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
 
     private var lastPasswordErrorKey: Pair<CloudSyncTrigger, CloudSyncError>? = null
 
@@ -390,6 +443,417 @@ internal class SyncxSettingsViewModel(
 
         backupRepository.dispatchCloudSync(trigger, password = null)
     }
+
+    // 手动备份只额外写一份带时间戳的快照，自动同步仍使用原文件名。
+    fun backupNow() {
+        if (uiState.value.backupInProgress) {
+            return
+        }
+
+        val config = pageConfig() ?: run {
+            showOperation(SyncxOperationKind.BackupFailed, error = CloudStoreError.Configuration)
+            return
+        }
+
+        launchScoped {
+            uiState.update { it.copy(backupInProgress = true, operationMessage = null) }
+
+            try {
+                val remoteKey = backupRepository.getRemoteBackupKey()
+                val content = backupRepository.createBackupContentSerialized(
+                    password = passwordStore.currentPassword(),
+                    keyEncoded = remoteKey.keyEncoded.ifBlank { null },
+                    saltEncoded = remoteKey.saltEncoded.ifBlank { null },
+                    account = config.accountLabel(config.provider),
+                )
+                val store = storeFactory.create(config, config.provider)
+                if (store == null) {
+                    showOperation(SyncxOperationKind.BackupFailed, error = CloudStoreError.Configuration)
+                    return@launchScoped
+                }
+
+                val fileName = SyncxBackupFiles.snapshotName(timeProvider.systemCurrentTime())
+                when (val result = store.write(fileName, content)) {
+                    is CloudWriteResult.Success -> {
+                        showOperation(SyncxOperationKind.BackupSuccess, fileName = fileName)
+                        refreshCloudFilesIfVisible()
+                    }
+
+                    is CloudWriteResult.Failure -> {
+                        showOperation(SyncxOperationKind.BackupFailed, error = result.error, detail = result.detail)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showOperation(SyncxOperationKind.BackupFailed, error = CloudStoreError.Unknown, detail = e.detail())
+            } finally {
+                uiState.update { it.copy(backupInProgress = false) }
+            }
+        }
+    }
+
+    // 云端文件管理每次打开都重新拉列表，避免展示上一次会话的旧文件。
+    fun openCloudFiles() {
+        uiState.update {
+            it.copy(
+                cloudFilesVisible = true,
+                cloudFilesError = null,
+                cloudFilesErrorDetail = null,
+            )
+        }
+        refreshCloudFiles()
+    }
+
+    fun closeCloudFiles() {
+        uiState.update {
+            it.copy(
+                cloudFilesVisible = false,
+                cloudFilesLoading = false,
+                deleteCandidate = null,
+                showDeleteConfirm = false,
+            )
+        }
+    }
+
+    fun refreshCloudFiles() {
+        val config = pageConfig() ?: run {
+            uiState.update {
+                it.copy(
+                    cloudFilesLoading = false,
+                    cloudFilesError = CloudStoreError.Configuration,
+                    cloudFilesErrorDetail = null,
+                )
+            }
+            return
+        }
+
+        launchScoped {
+            uiState.update { it.copy(cloudFilesLoading = true, cloudFilesError = null, cloudFilesErrorDetail = null) }
+
+            try {
+                val store = storeFactory.create(config, config.provider)
+                if (store == null) {
+                    uiState.update {
+                        it.copy(
+                            cloudFilesLoading = false,
+                            cloudFilesError = CloudStoreError.Configuration,
+                        )
+                    }
+                    return@launchScoped
+                }
+
+                when (val result = store.list(SyncxBackupFilePrefix)) {
+                    is CloudListResult.Success -> {
+                        uiState.update {
+                            it.copy(
+                                cloudFilesLoading = false,
+                                cloudFiles = result.files.sortedWith(
+                                    compareBy<CloudFileInfo> { file ->
+                                        if (SyncxBackupFiles.isActive(file.name)) 0 else 1
+                                    }.thenByDescending { file -> file.name },
+                                ),
+                            )
+                        }
+                    }
+
+                    is CloudListResult.Failure -> {
+                        uiState.update {
+                            it.copy(
+                                cloudFilesLoading = false,
+                                cloudFilesError = result.error,
+                                cloudFilesErrorDetail = result.detail,
+                            )
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState.update {
+                    it.copy(
+                        cloudFilesLoading = false,
+                        cloudFilesError = CloudStoreError.Unknown,
+                        cloudFilesErrorDetail = e.detail(),
+                    )
+                }
+            }
+        }
+    }
+
+    fun requestDeleteCloudFile(fileName: String) {
+        // 当前自动同步文件是恢复和自动同步的基准，不允许从文件管理里删除。
+        if (SyncxBackupFiles.isActive(fileName)) {
+            return
+        }
+
+        uiState.update {
+            it.copy(
+                deleteCandidate = fileName,
+                showDeleteConfirm = true,
+            )
+        }
+    }
+
+    fun dismissDeleteCloudFile() {
+        uiState.update { it.copy(deleteCandidate = null, showDeleteConfirm = false) }
+    }
+
+    fun confirmDeleteCloudFile() {
+        val fileName = uiState.value.deleteCandidate ?: return
+        val config = pageConfig() ?: run {
+            showOperation(SyncxOperationKind.DeleteFailed, fileName = fileName, error = CloudStoreError.Configuration)
+            return
+        }
+
+        launchScoped {
+            uiState.update {
+                it.copy(
+                    showDeleteConfirm = false,
+                    deleteCandidate = null,
+                    fileActionInProgress = true,
+                    operationMessage = null,
+                )
+            }
+
+            try {
+                val store = storeFactory.create(config, config.provider)
+                if (store == null) {
+                    showOperation(SyncxOperationKind.DeleteFailed, fileName = fileName, error = CloudStoreError.Configuration)
+                    return@launchScoped
+                }
+
+                when (val result = store.delete(fileName)) {
+                    is CloudWriteResult.Success -> {
+                        uiState.update { state ->
+                            state.copy(cloudFiles = state.cloudFiles.filterNot { it.name == fileName })
+                        }
+                        showOperation(SyncxOperationKind.DeleteSuccess, fileName = fileName)
+                    }
+
+                    is CloudWriteResult.Failure -> {
+                        showOperation(SyncxOperationKind.DeleteFailed, fileName = fileName, error = result.error, detail = result.detail)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showOperation(SyncxOperationKind.DeleteFailed, fileName = fileName, error = CloudStoreError.Unknown, detail = e.detail())
+            } finally {
+                uiState.update { it.copy(fileActionInProgress = false) }
+            }
+        }
+    }
+
+    fun requestRestoreCloudFile(fileName: String) {
+        uiState.update {
+            it.copy(
+                restoreCandidate = fileName,
+                showRestoreConfirm = true,
+                operationMessage = null,
+            )
+        }
+    }
+
+    fun dismissRestoreCloudFile() {
+        uiState.update { it.copy(restoreCandidate = null, showRestoreConfirm = false) }
+    }
+
+    fun confirmRestoreCloudFile() {
+        val fileName = uiState.value.restoreCandidate ?: return
+        uiState.update { it.copy(restoreCandidate = null, showRestoreConfirm = false) }
+        restoreSnapshot(fileName = fileName, password = null)
+    }
+
+    fun submitRestorePassword(password: String) {
+        val fileName = uiState.value.restorePasswordFile ?: return
+        if (password.isBlank()) {
+            return
+        }
+
+        uiState.update {
+            it.copy(
+                showRestorePasswordDialog = false,
+                restorePasswordError = false,
+            )
+        }
+        restoreSnapshot(fileName = fileName, password = password)
+    }
+
+    fun dismissRestorePassword() {
+        uiState.update {
+            it.copy(
+                showRestorePasswordDialog = false,
+                restorePasswordError = false,
+                restorePasswordFile = null,
+            )
+        }
+    }
+
+    // 恢复先解密校验，再覆盖当前同步文件，最后清空本地并按快照导入。
+    private fun restoreSnapshot(fileName: String, password: String?) {
+        val config = pageConfig() ?: run {
+            showOperation(SyncxOperationKind.RestoreFailed, fileName = fileName, error = CloudStoreError.Configuration)
+            return
+        }
+
+        launchScoped {
+            uiState.update {
+                it.copy(
+                    fileActionInProgress = true,
+                    restorePasswordFile = fileName,
+                    restorePasswordError = false,
+                    operationMessage = null,
+                )
+            }
+
+            try {
+                val store = storeFactory.create(config, config.provider)
+                if (store == null) {
+                    showOperation(SyncxOperationKind.RestoreFailed, fileName = fileName, error = CloudStoreError.Configuration)
+                    return@launchScoped
+                }
+
+                val readResult = store.read(fileName)
+                if (readResult !is CloudReadResult.Found) {
+                    val error = (readResult as? CloudReadResult.Failure)?.error ?: CloudStoreError.NotFound
+                    showOperation(
+                        SyncxOperationKind.RestoreFailed,
+                        fileName = fileName,
+                        error = error,
+                        detail = (readResult as? CloudReadResult.Failure)?.detail,
+                    )
+                    return@launchScoped
+                }
+
+                val backupContent = try {
+                    backupJson.decodeFromString<BackupContent>(readResult.content)
+                } catch (e: Exception) {
+                    showOperation(SyncxOperationKind.RestoreFailed, fileName = fileName, error = CloudStoreError.HttpApiFailure, detail = "Invalid backup")
+                    return@launchScoped
+                }
+
+                val remoteKey = backupRepository.getRemoteBackupKey()
+                val decrypted = if (backupContent.isEncrypted) {
+                    if (password.isNullOrEmpty() && remoteKey.isSet().not()) {
+                        uiState.update {
+                            it.copy(
+                                fileActionInProgress = false,
+                                showRestorePasswordDialog = true,
+                                restorePasswordFile = fileName,
+                            )
+                        }
+                        return@launchScoped
+                    }
+
+                    try {
+                        backupRepository.decryptBackupContent(
+                            backupContent = backupContent,
+                            password = password,
+                            keyEncoded = remoteKey.keyEncoded.ifBlank { null },
+                        )
+                    } catch (e: DecryptWrongPassword) {
+                        uiState.update {
+                            it.copy(
+                                fileActionInProgress = false,
+                                showRestorePasswordDialog = true,
+                                restorePasswordFile = fileName,
+                                restorePasswordError = true,
+                            )
+                        }
+                        return@launchScoped
+                    }
+                } else {
+                    backupContent
+                }
+
+                // 先把快照写回自动同步文件，再改本地，避免同步任务读到旧远端后把刚恢复的令牌清掉。
+                when (val writeResult = store.write(SyncxBackupFileName, readResult.content)) {
+                    is CloudWriteResult.Failure -> {
+                        showOperation(
+                            SyncxOperationKind.RestoreFailed,
+                            fileName = fileName,
+                            error = writeResult.error,
+                            detail = writeResult.detail,
+                        )
+                        return@launchScoped
+                    }
+
+                    is CloudWriteResult.Success -> Unit
+                }
+
+                // 完全按快照覆盖：本地多出来的令牌直接永久删除，不进入回收站。
+                servicesRepository.deleteServices(
+                    ids = servicesRepository.getServices().map { it.id },
+                )
+                groupsRepository.getGroups().mapNotNull { it.id }.forEach { groupId ->
+                    groupsRepository.deleteGroup(groupId)
+                }
+                backupRepository.import(decrypted)
+
+                uiState.update {
+                    it.copy(
+                        restorePasswordFile = null,
+                        showRestorePasswordDialog = false,
+                        restorePasswordError = false,
+                    )
+                }
+                showOperation(SyncxOperationKind.RestoreSuccess, fileName = fileName)
+                refreshCloudFilesIfVisible()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showOperation(SyncxOperationKind.RestoreFailed, fileName = fileName, error = CloudStoreError.Unknown, detail = e.detail())
+            } finally {
+                uiState.update { it.copy(fileActionInProgress = false) }
+            }
+        }
+    }
+
+    fun consumeOperationMessage() {
+        uiState.update { it.copy(operationMessage = null) }
+    }
+
+    private fun refreshCloudFilesIfVisible() {
+        if (uiState.value.cloudFilesVisible) {
+            refreshCloudFiles()
+        }
+    }
+
+    private fun showOperation(
+        kind: SyncxOperationKind,
+        fileName: String? = null,
+        error: CloudStoreError? = null,
+        detail: String? = null,
+    ) {
+        uiState.update {
+            it.copy(
+                cloudFilesVisible = false,
+                cloudFilesLoading = false,
+                operationMessage = SyncxOperationMessage(
+                    kind = kind,
+                    fileName = fileName,
+                    error = error,
+                    detail = detail,
+                ),
+            )
+        }
+    }
+
+    // 备份和文件管理使用已保存的配置，不要求当前已启用或测试通过。
+    private fun pageConfig(): SyncxConfig? {
+        val saved = uiState.value.savedConfig ?: return null
+        val result = SyncxValidator.validate(saved.copy(provider = uiState.value.provider), uiState.value.provider)
+        if (result.error != null) {
+            uiState.update { it.copy(validationError = result.error) }
+            return null
+        }
+
+        uiState.update { it.copy(validationError = null) }
+        return result.config
+    }
+
+    private fun Exception.detail(): String = this::class.simpleName.orEmpty().ifBlank { "Error" }
 
     // 密码只用于解锁远端备份，不会作为 WebDAV/S3 登录凭据。
     fun submitPassword(password: String) {

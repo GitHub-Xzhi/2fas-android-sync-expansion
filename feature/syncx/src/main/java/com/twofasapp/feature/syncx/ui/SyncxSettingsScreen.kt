@@ -1,13 +1,19 @@
 package com.twofasapp.feature.syncx.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
@@ -18,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -34,6 +41,7 @@ import com.twofasapp.core.design.feature.settings.OptionHeaderContentPaddingFirs
 import com.twofasapp.core.design.feature.settings.OptionSwitch
 import com.twofasapp.core.design.foundation.button.Button
 import com.twofasapp.core.design.foundation.button.ButtonStyle
+import com.twofasapp.core.design.foundation.dialog.BaseDialog
 import com.twofasapp.core.design.foundation.dialog.ConfirmDialog
 import com.twofasapp.core.design.foundation.dialog.InfoDialog
 import com.twofasapp.core.design.foundation.dialog.PasswordDialog
@@ -43,15 +51,20 @@ import com.twofasapp.core.design.ktx.strings
 import com.twofasapp.data.services.domain.CloudSyncError
 import com.twofasapp.data.services.domain.CloudSyncStatus
 import com.twofasapp.feature.syncx.R
+import com.twofasapp.feature.syncx.data.CloudFileInfo
 import com.twofasapp.feature.syncx.data.CloudStoreError
 import com.twofasapp.feature.syncx.data.S3Config
 import com.twofasapp.feature.syncx.data.SyncxBackupFileName
+import com.twofasapp.feature.syncx.data.SyncxBackupFiles
 import com.twofasapp.feature.syncx.data.SyncxProvider
 import com.twofasapp.feature.syncx.data.SyncxValidationError
 import com.twofasapp.feature.syncx.data.WebDavConfig
 import com.twofasapp.locale.MdtLocale
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 // 入口传入 WEBDAV/S3；异常值退回 WebDAV，避免导航参数变化导致白屏。
 @Composable
@@ -83,6 +96,19 @@ internal fun SyncxSettingsScreen(
         onRequestDisable = viewModel::requestDisable,
         onDisableSync = viewModel::disableSync,
         onSyncNow = viewModel::syncNow,
+        onBackupNow = viewModel::backupNow,
+        onOpenCloudFiles = viewModel::openCloudFiles,
+        onCloseCloudFiles = viewModel::closeCloudFiles,
+        onRefreshCloudFiles = viewModel::refreshCloudFiles,
+        onRequestDeleteCloudFile = viewModel::requestDeleteCloudFile,
+        onDismissDeleteCloudFile = viewModel::dismissDeleteCloudFile,
+        onConfirmDeleteCloudFile = viewModel::confirmDeleteCloudFile,
+        onRequestRestoreCloudFile = viewModel::requestRestoreCloudFile,
+        onDismissRestoreCloudFile = viewModel::dismissRestoreCloudFile,
+        onConfirmRestoreCloudFile = viewModel::confirmRestoreCloudFile,
+        onRestorePasswordSubmit = viewModel::submitRestorePassword,
+        onDismissRestorePassword = viewModel::dismissRestorePassword,
+        onConsumeOperationMessage = viewModel::consumeOperationMessage,
         onPasswordSubmit = viewModel::submitPassword,
         onDismissPassword = viewModel::dismissPasswordDialog,
         onDismissEnable = viewModel::dismissEnableConfirm,
@@ -105,6 +131,19 @@ private fun SyncxSettingsContent(
     onRequestDisable: () -> Unit = {},
     onDisableSync: () -> Unit = {},
     onSyncNow: () -> Unit = {},
+    onBackupNow: () -> Unit = {},
+    onOpenCloudFiles: () -> Unit = {},
+    onCloseCloudFiles: () -> Unit = {},
+    onRefreshCloudFiles: () -> Unit = {},
+    onRequestDeleteCloudFile: (String) -> Unit = {},
+    onDismissDeleteCloudFile: () -> Unit = {},
+    onConfirmDeleteCloudFile: () -> Unit = {},
+    onRequestRestoreCloudFile: (String) -> Unit = {},
+    onDismissRestoreCloudFile: () -> Unit = {},
+    onConfirmRestoreCloudFile: () -> Unit = {},
+    onRestorePasswordSubmit: (String) -> Unit = {},
+    onDismissRestorePassword: () -> Unit = {},
+    onConsumeOperationMessage: () -> Unit = {},
     onPasswordSubmit: (String) -> Unit = {},
     onDismissPassword: () -> Unit = {},
     onDismissEnable: () -> Unit = {},
@@ -205,6 +244,14 @@ private fun SyncxSettingsContent(
             }
 
             item {
+                BackupActionsBlock(
+                    uiState = uiState,
+                    onBackupNow = onBackupNow,
+                    onOpenCloudFiles = onOpenCloudFiles,
+                )
+            }
+
+            item {
                 ActionsBlock(
                     uiState = uiState,
                     onTestConnection = onTestConnection,
@@ -264,6 +311,82 @@ private fun SyncxSettingsContent(
             confirmRequired = false,
             onPositive = onPasswordSubmit,
             onNegative = onDismissPassword,
+        )
+    }
+
+    uiState.deleteCandidate?.let { fileName ->
+        if (uiState.showDeleteConfirm) {
+            ConfirmDialog(
+                onDismissRequest = onDismissDeleteCloudFile,
+                title = stringResource(R.string.syncx_cloud_file_delete_title),
+                body = stringResource(R.string.syncx_cloud_file_delete_body, fileName),
+                icon = MdtIcons.DeleteForever,
+                positive = strings.commonDelete,
+                negative = strings.commonCancel,
+                onPositive = onConfirmDeleteCloudFile,
+                onNegative = onDismissDeleteCloudFile,
+            )
+        }
+    }
+
+    uiState.restoreCandidate?.let { fileName ->
+        if (uiState.showRestoreConfirm) {
+            ConfirmDialog(
+                onDismissRequest = onDismissRestoreCloudFile,
+                title = stringResource(R.string.syncx_cloud_file_restore_title),
+                body = stringResource(R.string.syncx_cloud_file_restore_body, fileName),
+                icon = MdtIcons.CloudUpload,
+                positive = stringResource(R.string.syncx_cloud_file_restore_confirm),
+                negative = strings.commonCancel,
+                onPositive = onConfirmRestoreCloudFile,
+                onNegative = onDismissRestoreCloudFile,
+            )
+        }
+    }
+
+    if (uiState.cloudFilesVisible) {
+        CloudFilesDialog(
+            uiState = uiState,
+            onClose = onCloseCloudFiles,
+            onRefresh = onRefreshCloudFiles,
+            onRestore = onRequestRestoreCloudFile,
+            onDelete = onRequestDeleteCloudFile,
+        )
+    }
+
+    if (uiState.showRestorePasswordDialog) {
+        PasswordDialog(
+            onDismissRequest = onDismissRestorePassword,
+            title = stringResource(R.string.syncx_restore_password_title),
+            body = stringResource(R.string.syncx_restore_password_body),
+            error = if (uiState.restorePasswordError) {
+                stringResource(R.string.syncx_password_wrong)
+            } else {
+                null
+            },
+            positive = strings.commonContinue,
+            negative = strings.commonCancel,
+            confirmRequired = false,
+            onPositive = onRestorePasswordSubmit,
+            onNegative = onDismissRestorePassword,
+        )
+    }
+
+    uiState.operationMessage?.let { message ->
+        InfoDialog(
+            onDismissRequest = onConsumeOperationMessage,
+            title = operationTitle(message),
+            body = operationBody(message),
+            icon = when (message.kind) {
+                SyncxOperationKind.BackupSuccess,
+                SyncxOperationKind.RestoreSuccess,
+                SyncxOperationKind.DeleteSuccess,
+                -> MdtIcons.CloudUpload
+
+                else -> MdtIcons.CloudOff
+            },
+            positive = strings.commonOk,
+            onPositive = onConsumeOperationMessage,
         )
     }
 
@@ -614,6 +737,255 @@ private fun ActionsBlock(
             )
         }
     }
+}
+
+// 备份和文件管理只依赖已保存配置，配置页未启用时也可以使用。
+@Composable
+private fun BackupActionsBlock(
+    uiState: SyncxSettingsUiState,
+    onBackupNow: () -> Unit,
+    onOpenCloudFiles: () -> Unit,
+) {
+    val enabled = uiState.loading.not() &&
+        uiState.backupInProgress.not() &&
+        uiState.fileActionInProgress.not()
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Button(
+            text = stringResource(R.string.syncx_backup_now),
+            style = ButtonStyle.Outlined,
+            loading = uiState.backupInProgress,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onBackupNow,
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Button(
+            text = stringResource(R.string.syncx_cloud_files),
+            style = ButtonStyle.Outlined,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onOpenCloudFiles,
+        )
+    }
+}
+
+@Composable
+private fun CloudFilesDialog(
+    uiState: SyncxSettingsUiState,
+    onClose: () -> Unit,
+    onRefresh: () -> Unit,
+    onRestore: (String) -> Unit,
+    onDelete: (String) -> Unit,
+) {
+    val strings = LocalContext.strings
+    val enabled = uiState.cloudFilesLoading.not() && uiState.fileActionInProgress.not()
+
+    BaseDialog(
+        onDismissRequest = onClose,
+        title = stringResource(R.string.syncx_cloud_files),
+        positive = strings.commonOk,
+        onPositiveClick = onClose,
+        dismissOnPositive = true,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.syncx_cloud_files_hint),
+                    style = MdtTheme.typo.xs.normal,
+                    color = MdtTheme.color.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                    onClick = onRefresh,
+                    enabled = enabled,
+                ) {
+                    Icon(
+                        painter = MdtIcons.Refresh,
+                        contentDescription = stringResource(R.string.syncx_cloud_files_refresh),
+                    )
+                }
+            }
+
+            if (uiState.cloudFilesLoading) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = stringResource(R.string.syncx_loading),
+                    style = MdtTheme.typo.sm.normal,
+                    color = MdtTheme.color.onSurfaceVariant,
+                )
+            } else if (uiState.cloudFilesError != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = cloudErrorMessage(uiState.cloudFilesError),
+                    style = MdtTheme.typo.sm.normal,
+                    color = MdtTheme.color.error,
+                )
+                uiState.cloudFilesErrorDetail?.let { detail ->
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = detail,
+                        style = MdtTheme.typo.xs3.normal,
+                        color = MdtTheme.color.onSurfaceVariant,
+                    )
+                }
+            } else if (uiState.cloudFiles.isEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = stringResource(R.string.syncx_cloud_files_empty),
+                    style = MdtTheme.typo.sm.normal,
+                    color = MdtTheme.color.onSurfaceVariant,
+                )
+            } else {
+                Spacer(modifier = Modifier.height(8.dp))
+                uiState.cloudFiles.forEachIndexed { index, file ->
+                    if (index > 0) {
+                        HorizontalDivider()
+                    }
+
+                    CloudFileRow(
+                        file = file,
+                        enabled = enabled,
+                        onRestore = onRestore,
+                        onDelete = onDelete,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CloudFileRow(
+    file: CloudFileInfo,
+    enabled: Boolean,
+    onRestore: (String) -> Unit,
+    onDelete: (String) -> Unit,
+) {
+    val active = SyncxBackupFiles.isActive(file.name)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled) { onRestore(file.name) }
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = file.name,
+                style = MdtTheme.typo.xs.normal,
+                color = MdtTheme.color.onSurface,
+            )
+            if (active) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = stringResource(R.string.syncx_cloud_file_current),
+                    style = MdtTheme.typo.xs3.normal,
+                    color = MdtTheme.color.primary,
+                )
+            }
+
+            val meta = listOfNotNull(
+                file.lastModifiedMillis?.let(::formatFileDate),
+                file.sizeBytes?.let(::formatFileSize),
+            ).joinToString(separator = " · ")
+
+            if (meta.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = meta,
+                    style = MdtTheme.typo.xs3.normal,
+                    color = MdtTheme.color.onSurfaceVariant,
+                )
+            }
+        }
+
+        // 当前同步文件是自动同步的基准，界面上不提供删除入口。
+        if (active.not()) {
+            IconButton(
+                onClick = { onDelete(file.name) },
+                enabled = enabled,
+            ) {
+                Icon(
+                    painter = MdtIcons.Delete,
+                    contentDescription = stringResource(R.string.syncx_cloud_file_delete_title),
+                    tint = MdtTheme.color.error,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun operationTitle(message: SyncxOperationMessage): String {
+    return when (message.kind) {
+        SyncxOperationKind.BackupSuccess -> stringResource(R.string.syncx_backup_success_title)
+        SyncxOperationKind.BackupFailed -> stringResource(R.string.syncx_backup_failed_title)
+        SyncxOperationKind.RestoreSuccess -> stringResource(R.string.syncx_restore_success_title)
+        SyncxOperationKind.RestoreFailed -> stringResource(R.string.syncx_restore_failed_title)
+        SyncxOperationKind.DeleteSuccess -> stringResource(R.string.syncx_delete_success_title)
+        SyncxOperationKind.DeleteFailed -> stringResource(R.string.syncx_delete_failed_title)
+    }
+}
+
+@Composable
+private fun operationBody(message: SyncxOperationMessage): String {
+    return when (message.kind) {
+        SyncxOperationKind.BackupSuccess -> stringResource(
+            R.string.syncx_backup_success_body,
+            message.fileName.orEmpty(),
+        )
+
+        SyncxOperationKind.RestoreSuccess -> stringResource(
+            R.string.syncx_restore_success_body,
+            message.fileName.orEmpty(),
+        )
+
+        SyncxOperationKind.DeleteSuccess -> stringResource(
+            R.string.syncx_delete_success_body,
+            message.fileName.orEmpty(),
+        )
+
+        else -> {
+            val reason = cloudErrorMessage(message.error ?: CloudStoreError.Unknown)
+            val body = stringResource(R.string.syncx_operation_error, reason)
+            message.detail?.let { detail -> "$body\n$detail" } ?: body
+        }
+    }
+}
+
+private fun formatFileDate(millis: Long): String {
+    return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(millis))
+}
+
+private fun formatFileSize(bytes: Long): String {
+    if (bytes < 1024) {
+        return "$bytes B"
+    }
+
+    val units = arrayOf("KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var unitIndex = -1
+    while (value >= 1024 && unitIndex < units.lastIndex) {
+        value /= 1024
+        unitIndex++
+    }
+
+    return String.format(Locale.getDefault(), "%.1f %s", value, units[unitIndex])
 }
 
 @Composable

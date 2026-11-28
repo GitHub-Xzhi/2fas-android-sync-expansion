@@ -26,6 +26,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.net.URLDecoder
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Base64
 
 // 标准 WebDAV 读写：GET/PUT/DELETE 维护备份文件，MKCOL 逐级创建目录。
@@ -290,11 +292,32 @@ internal class WebDavCloudFileStore(
 
             val name = decodeName(href)
             if (SyncxBackupFiles.isManaged(name) && name.startsWith(prefix)) {
-                CloudFileInfo(name)
+                CloudFileInfo(
+                    name = name,
+                    lastModifiedMillis = LastModifiedRegex.find(response.groupValues[1])
+                        ?.groupValues
+                        ?.get(1)
+                        ?.let(::xmlUnescape)
+                        ?.trim()
+                        ?.let(::parseHttpDate),
+                    sizeBytes = ContentLengthRegex.find(response.groupValues[1])
+                        ?.groupValues
+                        ?.get(1)
+                        ?.trim()
+                        ?.toLongOrNull(),
+                )
             } else {
                 null
             }
         }.distinctBy { it.name }.toList()
+    }
+
+    private fun parseHttpDate(value: String): Long? {
+        return runCatching {
+            ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME)
+                .toInstant()
+                .toEpochMilli()
+        }.getOrNull()
     }
 
     private fun decodeName(href: String): String {
@@ -347,6 +370,14 @@ internal class WebDavCloudFileStore(
         )
         val HrefRegex = Regex(
             "<(?:[\\w.-]+:)?href\\b[^>]*>(.*?)</(?:[\\w.-]+:)?href>",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        val LastModifiedRegex = Regex(
+            "<(?:[\\w.-]+:)?getlastmodified\\b[^>]*>(.*?)</(?:[\\w.-]+:)?getlastmodified>",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        val ContentLengthRegex = Regex(
+            "<(?:[\\w.-]+:)?getcontentlength\\b[^>]*>(.*?)</(?:[\\w.-]+:)?getcontentlength>",
             setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
         )
     }

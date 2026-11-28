@@ -26,9 +26,11 @@ internal sealed interface CloudReadResult {
     ) : CloudReadResult
 }
 
-// 云端文件管理只展示文件名，大小/时间不参与恢复和删除判断。
+// 云端文件管理展示文件名、修改时间和大小；缺失的元信息用 null 表示。
 internal data class CloudFileInfo(
     val name: String,
+    val lastModifiedMillis: Long? = null,
+    val sizeBytes: Long? = null,
 )
 
 internal sealed interface CloudListResult {
