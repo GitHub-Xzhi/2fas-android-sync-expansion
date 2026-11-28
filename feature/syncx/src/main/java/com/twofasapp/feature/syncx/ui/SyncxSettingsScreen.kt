@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.twofasapp.android.navigation.Navigator
 import com.twofasapp.core.design.MdtIcons
 import com.twofasapp.core.design.MdtTheme
+import com.twofasapp.core.design.feature.settings.OptionEntry
 import com.twofasapp.core.design.feature.settings.OptionHeader
 import com.twofasapp.core.design.feature.settings.OptionHeaderContentPaddingFirst
 import com.twofasapp.core.design.feature.settings.OptionSwitch
@@ -61,7 +64,6 @@ import com.twofasapp.feature.syncx.R
 import com.twofasapp.feature.syncx.data.CloudFileInfo
 import com.twofasapp.feature.syncx.data.CloudStoreError
 import com.twofasapp.feature.syncx.data.S3Config
-import com.twofasapp.feature.syncx.data.SyncxBackupFileName
 import com.twofasapp.feature.syncx.data.SyncxBackupFiles
 import com.twofasapp.feature.syncx.data.SyncxProvider
 import com.twofasapp.feature.syncx.data.SyncxValidationError
@@ -97,6 +99,9 @@ internal fun SyncxSettingsScreen(
         onUpdateS3 = viewModel::updateS3,
         onToggleWebDavHttps = viewModel::toggleWebDavHttps,
         onToggleS3Https = viewModel::toggleS3Https,
+        onOpenConfig = viewModel::openConfigDialog,
+        onDismissConfig = viewModel::dismissConfigDialog,
+        onSaveConfig = viewModel::saveConfig,
         onTestConnection = viewModel::testConnection,
         onRequestEnable = viewModel::requestEnable,
         onEnableSync = viewModel::enableSync,
@@ -132,6 +137,9 @@ private fun SyncxSettingsContent(
     onUpdateS3: ((S3Config) -> S3Config) -> Unit = {},
     onToggleWebDavHttps: (Boolean) -> Unit = {},
     onToggleS3Https: (Boolean) -> Unit = {},
+    onOpenConfig: () -> Unit = {},
+    onDismissConfig: () -> Unit = {},
+    onSaveConfig: () -> Unit = {},
     onTestConnection: () -> Unit = {},
     onRequestEnable: () -> Unit = {},
     onEnableSync: () -> Unit = {},
@@ -207,17 +215,11 @@ private fun SyncxSettingsContent(
                 }
 
                 item {
-                    WebDavForm(
-                        config = uiState.webDav,
-                        validationError = uiState.validationError,
-                        onUpdate = onUpdateWebDav,
-                    )
-                }
-
-                item {
-                    HttpsSwitch(
-                        checked = uiState.webDav.useHttps,
-                        onToggle = onToggleWebDavHttps,
+                    OptionEntry(
+                        title = stringResource(R.string.syncx_webdav_header),
+                        subtitle = uiState.savedConfig?.webDav?.serverUrl?.takeIf { it.isNotBlank() },
+                        icon = MdtIcons.CloudUpload,
+                        onClick = onOpenConfig,
                     )
                 }
             } else {
@@ -229,39 +231,13 @@ private fun SyncxSettingsContent(
                 }
 
                 item {
-                    S3Form(
-                        config = uiState.s3,
-                        validationError = uiState.validationError,
-                        onUpdate = onUpdateS3,
+                    OptionEntry(
+                        title = stringResource(R.string.syncx_s3_header),
+                        subtitle = uiState.savedConfig?.s3?.endpoint?.takeIf { it.isNotBlank() },
+                        icon = MdtIcons.CloudUpload,
+                        onClick = onOpenConfig,
                     )
                 }
-
-                item {
-                    HttpsSwitch(
-                        checked = uiState.s3.useHttps,
-                        onToggle = onToggleS3Https,
-                    )
-                }
-
-                item {
-                    OptionSwitch(
-                        title = stringResource(R.string.syncx_s3_path_style),
-                        subtitle = stringResource(R.string.syncx_s3_path_style_desc),
-                        icon = MdtIcons.Settings,
-                        checked = uiState.s3.pathStyle,
-                        onToggle = { checked ->
-                            onUpdateS3 { it.copy(pathStyle = checked) }
-                        },
-                    )
-                }
-            }
-
-            item {
-                TextBlock(text = stringResource(R.string.syncx_url_scheme_note))
-            }
-
-            item {
-                TextBlock(text = stringResource(R.string.syncx_remote_file, SyncxBackupFileName))
             }
 
             item {
@@ -284,7 +260,6 @@ private fun SyncxSettingsContent(
             item {
                 ActionsBlock(
                     uiState = uiState,
-                    onTestConnection = onTestConnection,
                     onRequestEnable = onRequestEnable,
                     onRequestDisable = onRequestDisable,
                 )
@@ -376,6 +351,19 @@ private fun SyncxSettingsContent(
             onRefresh = onRefreshCloudFiles,
             onRestore = onRequestRestoreCloudFile,
             onDelete = onRequestDeleteCloudFile,
+        )
+    }
+
+    if (uiState.showConfigDialog) {
+        ConfigurationDialog(
+            uiState = uiState,
+            onDismiss = onDismissConfig,
+            onUpdateWebDav = onUpdateWebDav,
+            onUpdateS3 = onUpdateS3,
+            onToggleWebDavHttps = onToggleWebDavHttps,
+            onToggleS3Https = onToggleS3Https,
+            onTestConnection = onTestConnection,
+            onSave = onSaveConfig,
         )
     }
 
@@ -650,6 +638,8 @@ private fun StatusBlock(uiState: SyncxSettingsUiState) {
                 color = MdtTheme.color.onSurfaceVariant,
             )
         }
+    }
+}
 
 @Composable
 private fun testResultMessage(result: SyncxTestUiResult): String {
@@ -663,34 +653,21 @@ private fun testResultMessage(result: SyncxTestUiResult): String {
     }
 }
 
-// 保存并测试连接负责落盘配置；已生效时不再显示“应用更改并同步”。
+// 配置保存和连接测试都放在配置弹窗里，这里只保留启用/停用。
 @Composable
 private fun ActionsBlock(
     uiState: SyncxSettingsUiState,
-    onTestConnection: () -> Unit,
     onRequestEnable: () -> Unit,
     onRequestDisable: () -> Unit,
 ) {
-    val actionsEnabled = uiState.testing.not() && uiState.actionInProgress.not() && uiState.loading.not()
+    val actionsEnabled = uiState.actionInProgress.not() && uiState.loading.not()
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 16.dp),
     ) {
-        Button(
-            text = stringResource(R.string.syncx_test_connection),
-            style = ButtonStyle.Outlined,
-            contentColor = Color.Black,
-            loading = uiState.testing,
-            enabled = actionsEnabled,
-            modifier = Modifier.fillMaxWidth(),
-            onClick = onTestConnection,
-        )
-
         if (uiState.isActive.not()) {
-            Spacer(modifier = Modifier.height(12.dp))
-
             Button(
                 text = stringResource(R.string.syncx_enable),
                 style = ButtonStyle.Filled,
@@ -703,8 +680,6 @@ private fun ActionsBlock(
         }
 
         if (uiState.isActive) {
-            Spacer(modifier = Modifier.height(12.dp))
-
             Button(
                 text = stringResource(R.string.syncx_disable),
                 style = ButtonStyle.Text,
@@ -780,6 +755,107 @@ private fun BackupActionsBlock(
             modifier = Modifier.fillMaxWidth(),
             onClick = onOpenCloudFiles,
         )
+    }
+}
+
+@Composable
+private fun ConfigurationDialog(
+    uiState: SyncxSettingsUiState,
+    onDismiss: () -> Unit,
+    onUpdateWebDav: ((WebDavConfig) -> WebDavConfig) -> Unit,
+    onUpdateS3: ((S3Config) -> S3Config) -> Unit,
+    onToggleWebDavHttps: (Boolean) -> Unit,
+    onToggleS3Https: (Boolean) -> Unit,
+    onTestConnection: () -> Unit,
+    onSave: () -> Unit,
+) {
+    val strings = LocalContext.strings
+    val busy = uiState.testing || uiState.actionInProgress
+    val titleRes = if (uiState.provider == SyncxProvider.WEBDAV) {
+        R.string.syncx_webdav_header
+    } else {
+        R.string.syncx_s3_header
+    }
+
+    BaseDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(titleRes),
+        contentScrollable = false,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 420.dp, max = 560.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                if (uiState.provider == SyncxProvider.WEBDAV) {
+                    WebDavForm(
+                        config = uiState.webDav,
+                        validationError = uiState.validationError,
+                        onUpdate = onUpdateWebDav,
+                    )
+                    HttpsSwitch(
+                        checked = uiState.webDav.useHttps,
+                        onToggle = onToggleWebDavHttps,
+                    )
+                    TextBlock(text = stringResource(R.string.syncx_url_scheme_note))
+                } else {
+                    S3Form(
+                        config = uiState.s3,
+                        validationError = uiState.validationError,
+                        onUpdate = onUpdateS3,
+                    )
+                    HttpsSwitch(
+                        checked = uiState.s3.useHttps,
+                        onToggle = onToggleS3Https,
+                    )
+                    OptionSwitch(
+                        title = stringResource(R.string.syncx_s3_path_style),
+                        subtitle = stringResource(R.string.syncx_s3_path_style_desc),
+                        icon = MdtIcons.Settings,
+                        checked = uiState.s3.pathStyle,
+                        onToggle = { checked ->
+                            onUpdateS3 { it.copy(pathStyle = checked) }
+                        },
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(
+                    text = strings.commonCancel,
+                    style = ButtonStyle.Text,
+                    enabled = busy.not(),
+                    onClick = onDismiss,
+                )
+
+                Button(
+                    text = stringResource(R.string.syncx_test_connection),
+                    style = ButtonStyle.Text,
+                    loading = uiState.testing,
+                    enabled = busy.not() || uiState.testing,
+                    onClick = onTestConnection,
+                )
+
+                Button(
+                    text = strings.commonSave,
+                    style = ButtonStyle.Text,
+                    loading = uiState.actionInProgress,
+                    enabled = busy.not() || uiState.actionInProgress,
+                    onClick = onSave,
+                )
+            }
+        }
     }
 }
 

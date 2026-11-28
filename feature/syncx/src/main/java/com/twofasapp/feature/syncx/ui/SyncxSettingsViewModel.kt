@@ -56,6 +56,7 @@ internal data class SyncxSettingsUiState(
     val error: SyncxUiError? = null,
     val showEnableConfirm: Boolean = false,
     val showDisableConfirm: Boolean = false,
+    val showConfigDialog: Boolean = false,
     val pendingAccountLabel: String? = null,
     val showPasswordDialog: Boolean = false,
     val passwordError: Boolean = false,
@@ -273,16 +274,37 @@ internal class SyncxSettingsViewModel(
         }
     }
 
-    // 先落盘再测试：连接失败也保留这次填写的配置，重进页面不用重新输入。
+    // 打开配置弹窗时从已保存配置重新载入，避免上一次未保存的草稿残留。
+    fun openConfigDialog() {
+        uiState.update { state ->
+            val saved = state.savedConfig
+            state.copy(
+                showConfigDialog = true,
+                webDav = saved?.webDav ?: state.webDav,
+                s3 = saved?.s3 ?: state.s3,
+                testResult = null,
+                validationError = null,
+            )
+        }
+    }
+
+    fun dismissConfigDialog() {
+        uiState.update { state ->
+            val saved = state.savedConfig
+            state.copy(
+                showConfigDialog = false,
+                webDav = saved?.webDav ?: state.webDav,
+                s3 = saved?.s3 ?: state.s3,
+                testResult = null,
+                validationError = null,
+            )
+        }
+    }
+
+    // 测试只验证当前草稿，不落盘；保存按钮负责持久化。
     fun testConnection() {
         val selectedProvider = uiState.value.provider
         val draft = validatedConfig(uiState.value.toConfig(enabled = false)) ?: return
-        val current = uiState.value.savedConfig
-        // 测试只更新表单，不把当前生效提供方切到正在测试的页面，避免误改另一端的同步。
-        val toSave = draft.copy(
-            enabled = current?.enabled == true,
-            provider = current?.provider ?: draft.provider,
-        )
 
         launchScoped {
             uiState.update {
@@ -290,34 +312,13 @@ internal class SyncxSettingsViewModel(
                     testing = true,
                     testResult = null,
                     error = null,
-                    webDav = toSave.webDav,
-                    s3 = toSave.s3,
+                    webDav = draft.webDav,
+                    s3 = draft.s3,
                 )
             }
 
-            val saved = try {
-                configStore.save(toSave)
-                true
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                false
-            }
-
-            if (saved.not()) {
-                uiState.update {
-                    it.copy(
-                        testing = false,
-                        error = SyncxUiError.SaveFailed,
-                    )
-                }
-                return@launchScoped
-            }
-
-            uiState.update { it.copy(savedConfig = toSave) }
-
             val result = try {
-                storeFactory.create(toSave, selectedProvider)?.test()
+                storeFactory.create(draft, selectedProvider)?.test()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -334,6 +335,43 @@ internal class SyncxSettingsViewModel(
                         else -> SyncxTestUiResult.Failure(result.error ?: CloudStoreError.Unknown, result.detail)
                     },
                 )
+            }
+        }
+    }
+
+    // 保存仅落盘配置，不触发同步；配置页原有的“保存并测试连接”拆成两个动作。
+    fun saveConfig() {
+        val current = uiState.value.savedConfig
+        val draft = validatedConfig(
+            uiState.value.toConfig(enabled = current?.enabled == true)
+                .copy(provider = current?.provider ?: uiState.value.provider),
+        ) ?: return
+
+        launchScoped {
+            uiState.update { it.copy(actionInProgress = true, error = null) }
+
+            try {
+                configStore.save(draft)
+                uiState.update {
+                    it.copy(
+                        actionInProgress = false,
+                        savedConfig = draft,
+                        webDav = draft.webDav,
+                        s3 = draft.s3,
+                        showConfigDialog = false,
+                        testResult = null,
+                        validationError = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState.update {
+                    it.copy(
+                        actionInProgress = false,
+                        error = SyncxUiError.SaveFailed,
+                    )
+                }
             }
         }
     }
