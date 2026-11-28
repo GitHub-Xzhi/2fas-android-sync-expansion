@@ -249,6 +249,7 @@ private fun SyncxSettingsContent(
                     uiState = uiState,
                     onBackupNow = onBackupNow,
                     onOpenCloudFiles = onOpenCloudFiles,
+                    onSyncNow = onSyncNow,
                 )
             }
 
@@ -258,7 +259,6 @@ private fun SyncxSettingsContent(
                     onTestConnection = onTestConnection,
                     onRequestEnable = onRequestEnable,
                     onRequestDisable = onRequestDisable,
-                    onSyncNow = onSyncNow,
                 )
             }
 
@@ -676,14 +676,13 @@ private fun StatusBlock(uiState: SyncxSettingsUiState) {
     }
 }
 
-// 已生效时主按钮变成“应用更改”，避免用户以为只是普通保存。
+// 保存并测试连接负责落盘配置；已生效时不再显示“应用更改并同步”。
 @Composable
 private fun ActionsBlock(
     uiState: SyncxSettingsUiState,
     onTestConnection: () -> Unit,
     onRequestEnable: () -> Unit,
     onRequestDisable: () -> Unit,
-    onSyncNow: () -> Unit,
 ) {
     val actionsEnabled = uiState.testing.not() && uiState.actionInProgress.not() && uiState.loading.not()
 
@@ -701,32 +700,20 @@ private fun ActionsBlock(
             onClick = onTestConnection,
         )
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Button(
-            text = if (uiState.isActive) {
-                stringResource(R.string.syncx_apply)
-            } else {
-                stringResource(R.string.syncx_enable)
-            },
-            style = ButtonStyle.Filled,
-            loading = uiState.actionInProgress,
-            enabled = actionsEnabled,
-            modifier = Modifier.fillMaxWidth(),
-            onClick = onRequestEnable,
-        )
-
-        if (uiState.isActive) {
+        if (uiState.isActive.not()) {
             Spacer(modifier = Modifier.height(12.dp))
 
             Button(
-                text = stringResource(R.string.syncx_sync_now),
-                style = ButtonStyle.Tonal,
+                text = stringResource(R.string.syncx_enable),
+                style = ButtonStyle.Filled,
+                loading = uiState.actionInProgress,
                 enabled = actionsEnabled,
                 modifier = Modifier.fillMaxWidth(),
-                onClick = onSyncNow,
+                onClick = onRequestEnable,
             )
+        }
 
+        if (uiState.isActive) {
             Spacer(modifier = Modifier.height(12.dp))
 
             Button(
@@ -746,24 +733,50 @@ private fun BackupActionsBlock(
     uiState: SyncxSettingsUiState,
     onBackupNow: () -> Unit,
     onOpenCloudFiles: () -> Unit,
+    onSyncNow: () -> Unit,
 ) {
     val enabled = uiState.loading.not() &&
         uiState.backupInProgress.not() &&
         uiState.fileActionInProgress.not()
+    val syncEnabled = enabled && uiState.isActive
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        Button(
-            text = stringResource(R.string.syncx_backup_now),
-            style = ButtonStyle.Outlined,
-            loading = uiState.backupInProgress,
-            enabled = enabled,
-            modifier = Modifier.fillMaxWidth(),
-            onClick = onBackupNow,
-        )
+        if (uiState.isActive) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    text = stringResource(R.string.syncx_backup_now),
+                    style = ButtonStyle.Outlined,
+                    loading = uiState.backupInProgress,
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f),
+                    onClick = onBackupNow,
+                )
+
+                Button(
+                    text = stringResource(R.string.syncx_sync_now),
+                    style = ButtonStyle.Outlined,
+                    enabled = syncEnabled,
+                    modifier = Modifier.weight(1f),
+                    onClick = onSyncNow,
+                )
+            }
+        } else {
+            Button(
+                text = stringResource(R.string.syncx_backup_now),
+                style = ButtonStyle.Outlined,
+                loading = uiState.backupInProgress,
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onBackupNow,
+            )
+        }
 
         Spacer(modifier = Modifier.height(8.dp))
 
