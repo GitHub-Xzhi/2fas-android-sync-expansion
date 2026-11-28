@@ -40,5 +40,6 @@ dependencies {
     compileOnly("androidx.compose.foundation:foundation-layout")
     compileOnly("androidx.compose.ui:ui-graphics")
     compileOnly("androidx.compose.ui:ui-text")
+    compileOnly("androidx.activity:activity:1.13.0")
     compileOnly("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
 }
