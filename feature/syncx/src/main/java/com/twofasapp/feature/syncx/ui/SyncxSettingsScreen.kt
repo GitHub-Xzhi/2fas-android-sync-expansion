@@ -1,6 +1,5 @@
 package com.twofasapp.feature.syncx.ui
 
-import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -166,24 +165,15 @@ private fun SyncxSettingsContent(
     onConsumeError: () -> Unit = {},
 ) {
     val strings = LocalContext.strings
-    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val operationMessage = uiState.operationMessage
     val operationText = operationMessage?.let { operationBody(it) }
-    val testResultText = uiState.testResult?.let { testResultMessage(it) }
 
-    // 备份和恢复结果用底部提示，不再打断当前页面。
+    // 备份和恢复结果用页面底部提示，测试连接结果留在配置弹窗内。
     LaunchedEffect(operationText) {
         if (operationText != null) {
             snackbarHostState.showSnackbar(operationText)
             onConsumeOperationMessage()
-        }
-    }
-
-    // 配置弹窗内的测试结果用 Toast，避免把结果塞回弹窗或关闭弹窗。
-    LaunchedEffect(uiState.testResultVersion) {
-        if (testResultText != null) {
-            Toast.makeText(context, testResultText, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -821,6 +811,29 @@ private fun ConfigurationDialog(
                         onToggle = { checked ->
                             onUpdateS3 { it.copy(pathStyle = checked) }
                         },
+                    )
+                }
+            }
+
+            uiState.testResult?.let { result ->
+                val success = result is SyncxTestUiResult.Success
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        painter = if (success) MdtIcons.Check else MdtIcons.Error,
+                        contentDescription = null,
+                        tint = if (success) MdtTheme.color.onSurfaceVariant else MdtTheme.color.error,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = testResultMessage(result),
+                        style = MdtTheme.typo.sm.normal,
+                        color = if (success) MdtTheme.color.onSurface else MdtTheme.color.error,
                     )
                 }
             }
