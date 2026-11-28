@@ -26,6 +26,22 @@ internal sealed interface CloudReadResult {
     ) : CloudReadResult
 }
 
+// 云端文件管理只展示文件名，大小/时间不参与恢复和删除判断。
+internal data class CloudFileInfo(
+    val name: String,
+)
+
+internal sealed interface CloudListResult {
+    data class Success(
+        val files: List<CloudFileInfo>,
+    ) : CloudListResult
+
+    data class Failure(
+        val error: CloudStoreError,
+        val detail: String? = null,
+    ) : CloudListResult
+}
+
 internal sealed interface CloudWriteResult {
     data object Success : CloudWriteResult
 
@@ -47,12 +63,21 @@ internal data class CloudTestResult(
 }
 
 // WebDAV 和 S3 只需要实现同一套远端文件操作。
+// 无参 read/write/delete 仍指向自动同步文件，带 fileName 的方法服务于快照和云端文件管理。
 internal interface CloudFileStore {
-    suspend fun read(): CloudReadResult
+    suspend fun read(): CloudReadResult = read(SyncxBackupFileName)
 
-    suspend fun write(content: String): CloudWriteResult
+    suspend fun read(fileName: String): CloudReadResult
 
-    suspend fun delete(): CloudWriteResult
+    suspend fun write(content: String): CloudWriteResult = write(SyncxBackupFileName, content)
+
+    suspend fun write(fileName: String, content: String): CloudWriteResult
+
+    suspend fun delete(): CloudWriteResult = delete(SyncxBackupFileName)
+
+    suspend fun delete(fileName: String): CloudWriteResult
+
+    suspend fun list(prefix: String): CloudListResult
 
     suspend fun test(): CloudTestResult
 }

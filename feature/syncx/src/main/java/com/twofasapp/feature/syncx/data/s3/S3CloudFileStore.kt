@@ -1,13 +1,15 @@
 package com.twofasapp.feature.syncx.data.s3
 
 import com.twofasapp.common.time.TimeProvider
+import com.twofasapp.feature.syncx.data.CloudFileInfo
 import com.twofasapp.feature.syncx.data.CloudFileStore
+import com.twofasapp.feature.syncx.data.CloudListResult
 import com.twofasapp.feature.syncx.data.CloudReadResult
 import com.twofasapp.feature.syncx.data.CloudStoreError
 import com.twofasapp.feature.syncx.data.CloudTestResult
 import com.twofasapp.feature.syncx.data.CloudWriteResult
 import com.twofasapp.feature.syncx.data.S3Config
-import com.twofasapp.feature.syncx.data.SyncxBackupFileName
+import com.twofasapp.feature.syncx.data.SyncxBackupFiles
 import io.ktor.client.HttpClient
 import io.ktor.client.request.header
 import io.ktor.client.request.request
@@ -40,13 +42,14 @@ internal class S3CloudFileStore(
         sessionToken = config.sessionToken.trim(),
     )
     private val region = config.region.trim().ifBlank { "us-east-1" }
-    private val fileKey = joinKey(config.prefix, SyncxBackupFileName)
     private val probeKey = joinKey(config.prefix, ProbeFileName)
 
-    override suspend fun read(): CloudReadResult {
+    private fun fileKey(fileName: String): String = joinKey(config.prefix, fileName)
+
+    override suspend fun read(fileName: String): CloudReadResult {
         return withContext(io) {
             try {
-                val response = execute(method = HttpMethod.Get, target = target(fileKey))
+                val response = execute(method = HttpMethod.Get, target = target(fileKey(fileName)))
                 val code = response.status.value
                 val body = response.bodyAsText()
 
@@ -72,12 +75,12 @@ internal class S3CloudFileStore(
         }
     }
 
-    override suspend fun write(content: String): CloudWriteResult {
+    override suspend fun write(fileName: String, content: String): CloudWriteResult {
         return withContext(io) {
             try {
                 val response = execute(
                     method = HttpMethod.Put,
-                    target = target(fileKey),
+                    target = target(fileKey(fileName)),
                     payload = content.toByteArray(Charsets.UTF_8),
                     bodyContentType = ContentType.Application.Json,
                 )
@@ -99,10 +102,10 @@ internal class S3CloudFileStore(
         }
     }
 
-    override suspend fun delete(): CloudWriteResult {
+    override suspend fun delete(fileName: String): CloudWriteResult {
         return withContext(io) {
             try {
-                val response = execute(method = HttpMethod.Delete, target = target(fileKey))
+                val response = execute(method = HttpMethod.Delete, target = target(fileKey(fileName)))
                 val code = response.status.value
                 val body = response.bodyAsText()
 
@@ -117,6 +120,52 @@ internal class S3CloudFileStore(
                 throw e
             } catch (e: Exception) {
                 CloudWriteResult.Failure(e.asCloudStoreError(), e.detail())
+            }
+        }
+    }
+
+    // ListObjectsV2 分页列出前缀下的对象，只保留备份文件名前缀匹配的条目。
+    override suspend fun list(prefix: String): CloudListResult {
+        return withContext(io) {
+            try {
+                val basePrefix = joinKey(config.prefix, prefix)
+                val files = mutableListOf<CloudFileInfo>()
+                var continuationToken: String? = null
+
+                do {
+                    val query = linkedMapOf(
+                        "list-type" to "2",
+                        "prefix" to basePrefix,
+                    )
+                    continuationToken?.let { query["continuation-token"] = it }
+
+                    val response = execute(method = HttpMethod.Get, target = bucketTarget(query))
+                    val code = response.status.value
+                    val body = response.bodyAsText()
+
+                    if (code !in 200..299) {
+                        return@withContext CloudListResult.Failure(
+                            error = response.asStoreError(body),
+                            detail = response.detail(code, body),
+                        )
+                    }
+
+                    val page = parseListPage(body)
+                    page.keys.forEach { key ->
+                        val name = key.substringAfterLast('/')
+                        if (SyncxBackupFiles.isManaged(name) && name.startsWith(prefix)) {
+                            files += CloudFileInfo(name)
+                        }
+                    }
+
+                    continuationToken = if (page.isTruncated) page.nextToken else null
+                } while (continuationToken != null)
+
+                CloudListResult.Success(files.distinctBy { it.name })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                CloudListResult.Failure(e.asCloudStoreError(), e.detail())
             }
         }
     }
@@ -192,7 +241,12 @@ internal class S3CloudFileStore(
     }
 
     // pathStyle 决定 bucket 放在路径里还是域名里；签名 host 必须和实际请求 host 一致。
-    private fun target(key: String): Target {
+    private fun target(key: String): Target = targetParts(encodedKey = encodeKey(key), query = emptyMap())
+
+    // 列出对象时请求 bucket 根路径并携带 ListObjectsV2 查询参数。
+    private fun bucketTarget(query: Map<String, String>): Target = targetParts(encodedKey = "", query = query)
+
+    private fun targetParts(encodedKey: String, query: Map<String, String>): Target {
         val endpoint = Url(config.endpoint.trim().trimEnd('/'))
         val scheme = endpoint.protocol.name
         val host = endpoint.host
@@ -200,8 +254,8 @@ internal class S3CloudFileStore(
         val defaultPort = if (scheme == "https") 443 else 80
         val endpointAuthority = authority(host = host, port = port, defaultPort = defaultPort)
         val basePath = endpoint.encodedPath.trimEnd('/')
-        val encodedKey = encodeKey(key)
         val encodedBucket = encodeRfc3986(config.bucket.trim())
+        val canonicalQuery = canonicalQuery(query)
 
         val canonicalUri: String
         val url: String
@@ -225,13 +279,25 @@ internal class S3CloudFileStore(
             url = "$scheme://$signingHost$canonicalUri"
         }
 
+        val urlWithQuery = if (canonicalQuery.isEmpty()) url else "$url?$canonicalQuery"
+
         return Target(
-            url = Url(url),
+            url = Url(urlWithQuery),
             signTarget = S3SignTarget(
                 hostHeader = signingHost,
                 canonicalUri = canonicalUri,
+                canonicalQuery = canonicalQuery,
             ),
         )
+    }
+
+    // SigV4 的 canonical query 必须按参数名排序，并对名和值分别做 RFC3986 编码。
+    private fun canonicalQuery(query: Map<String, String>): String {
+        return query.entries
+            .sortedBy { it.key }
+            .joinToString(separator = "&") { (name, value) ->
+                "${encodeRfc3986(name)}=${encodeRfc3986(value)}"
+            }
     }
 
     private fun canonicalUri(parts: List<String>): String {
@@ -313,6 +379,42 @@ internal class S3CloudFileStore(
         return details.joinToString(separator = ", ")
     }
 
+    private fun parseListPage(body: String): ListPage {
+        val keys = ContentsRegex.findAll(body).mapNotNull { contents ->
+            KeyRegex.find(contents.groupValues[1])
+                ?.groupValues
+                ?.get(1)
+                ?.let(::xmlUnescape)
+                ?.trim()
+                ?.ifBlank { null }
+        }.toList()
+
+        val isTruncated = TruncatedRegex.find(body)
+            ?.groupValues
+            ?.get(1)
+            ?.trim()
+            ?.equals("true", ignoreCase = true)
+            ?: false
+
+        val nextToken = NextTokenRegex.find(body)
+            ?.groupValues
+            ?.get(1)
+            ?.let(::xmlUnescape)
+            ?.trim()
+            ?.ifBlank { null }
+
+        return ListPage(keys = keys, isTruncated = isTruncated, nextToken = nextToken)
+    }
+
+    private fun xmlUnescape(value: String): String {
+        return value
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&amp;", "&")
+    }
+
     private fun parseS3Code(body: String): String? {
         return Regex("<Code>([^<]{1,100})</Code>")
             .find(body)
@@ -338,12 +440,34 @@ internal class S3CloudFileStore(
         val signTarget: S3SignTarget,
     )
 
+    private data class ListPage(
+        val keys: List<String>,
+        val isTruncated: Boolean,
+        val nextToken: String?,
+    )
+
     private companion object {
         const val ProbeFileName = "2fas-syncx-probe.txt"
         const val ProbeContent = "ok"
         const val MaxBackupChars = 100 * 1024 * 1024
 
         val HexDigits = "0123456789ABCDEF".toCharArray()
+        val ContentsRegex = Regex(
+            "<(?:[\\w.-]+:)?Contents\\b[^>]*>(.*?)</(?:[\\w.-]+:)?Contents>",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        val KeyRegex = Regex(
+            "<(?:[\\w.-]+:)?Key\\b[^>]*>(.*?)</(?:[\\w.-]+:)?Key>",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        val TruncatedRegex = Regex(
+            "<(?:[\\w.-]+:)?IsTruncated\\b[^>]*>(.*?)</(?:[\\w.-]+:)?IsTruncated>",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        val NextTokenRegex = Regex(
+            "<(?:[\\w.-]+:)?NextContinuationToken\\b[^>]*>(.*?)</(?:[\\w.-]+:)?NextContinuationToken>",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
         val AuthErrorCodes = setOf(
             "AccessDenied",
             "InvalidAccessKeyId",

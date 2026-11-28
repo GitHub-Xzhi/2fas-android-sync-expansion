@@ -1,11 +1,13 @@
 package com.twofasapp.feature.syncx.data.webdav
 
+import com.twofasapp.feature.syncx.data.CloudFileInfo
 import com.twofasapp.feature.syncx.data.CloudFileStore
+import com.twofasapp.feature.syncx.data.CloudListResult
 import com.twofasapp.feature.syncx.data.CloudReadResult
 import com.twofasapp.feature.syncx.data.CloudStoreError
 import com.twofasapp.feature.syncx.data.CloudTestResult
 import com.twofasapp.feature.syncx.data.CloudWriteResult
-import com.twofasapp.feature.syncx.data.SyncxBackupFileName
+import com.twofasapp.feature.syncx.data.SyncxBackupFiles
 import com.twofasapp.feature.syncx.data.WebDavConfig
 import io.ktor.client.HttpClient
 import io.ktor.client.request.header
@@ -23,6 +25,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.net.URLDecoder
 import java.util.Base64
 
 // 标准 WebDAV 读写：GET/PUT/DELETE 维护备份文件，MKCOL 逐级创建目录。
@@ -35,13 +38,14 @@ internal class WebDavCloudFileStore(
     private val baseUrl = config.serverUrl.trim().trimEnd('/')
     private val directory = config.directory.trim().trim('/')
     private val authorization = buildAuthorization()
-    private val filePath = joinPath(directory, SyncxBackupFileName)
     private val probePath = joinPath(directory, ProbeFileName)
 
-    override suspend fun read(): CloudReadResult {
+    private fun filePath(fileName: String): String = joinPath(directory, fileName)
+
+    override suspend fun read(fileName: String): CloudReadResult {
         return withContext(io) {
             try {
-                val response = execute(method = HttpMethod.Get, url = urlFor(filePath))
+                val response = execute(method = HttpMethod.Get, url = urlFor(filePath(fileName)))
                 val code = response.status.value
                 val body = response.bodyAsText()
 
@@ -67,18 +71,18 @@ internal class WebDavCloudFileStore(
     }
 
     // 首次写入时目录可能还不存在，遇到 404/409 再补建一次。
-    override suspend fun write(content: String): CloudWriteResult {
+    override suspend fun write(fileName: String, content: String): CloudWriteResult {
         return withContext(io) {
             try {
                 ensureDirectory()?.let { return@withContext it }
 
-                var response = put(filePath, content)
+                var response = put(filePath(fileName), content)
                 var code = response.status.value
                 response.bodyAsText()
 
                 if (code == 404 || code == 409) {
                     ensureDirectory()?.let { return@withContext it }
-                    response = put(filePath, content)
+                    response = put(filePath(fileName), content)
                     code = response.status.value
                     response.bodyAsText()
                 }
@@ -96,10 +100,10 @@ internal class WebDavCloudFileStore(
         }
     }
 
-    override suspend fun delete(): CloudWriteResult {
+    override suspend fun delete(fileName: String): CloudWriteResult {
         return withContext(io) {
             try {
-                val response = execute(method = HttpMethod.Delete, url = urlFor(filePath))
+                val response = execute(method = HttpMethod.Delete, url = urlFor(filePath(fileName)))
                 val code = response.status.value
                 response.bodyAsText()
 
@@ -112,6 +116,34 @@ internal class WebDavCloudFileStore(
                 throw e
             } catch (e: Exception) {
                 CloudWriteResult.Failure(e.asCloudStoreError(), e.detail())
+            }
+        }
+    }
+
+    // PROPFIND Depth:1 拿目录下所有条目，再按备份文件前缀过滤；不依赖服务端排序。
+    override suspend fun list(prefix: String): CloudListResult {
+        return withContext(io) {
+            try {
+                val response = execute(
+                    method = Propfind,
+                    url = urlFor(directory),
+                    body = PropfindBody.toByteArray(Charsets.UTF_8),
+                    bodyContentType = ContentType.Application.Xml,
+                    headers = mapOf("Depth" to "1"),
+                )
+                val code = response.status.value
+                val body = response.bodyAsText()
+
+                when {
+                    code in 200..299 -> CloudListResult.Success(parseFiles(body, prefix))
+                    code == 404 -> CloudListResult.Success(emptyList())
+                    code == 401 || code == 403 -> CloudListResult.Failure(CloudStoreError.AuthFailure, httpDetail(code))
+                    else -> CloudListResult.Failure(CloudStoreError.HttpApiFailure, httpDetail(code))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                CloudListResult.Failure(e.asCloudStoreError(), e.detail())
             }
         }
     }
@@ -177,10 +209,12 @@ internal class WebDavCloudFileStore(
         url: Url,
         body: ByteArray? = null,
         bodyContentType: ContentType? = null,
+        headers: Map<String, String> = emptyMap(),
     ): HttpResponse {
         return httpClient.request(url) {
             this.method = method
             authorization?.let { header(HttpHeaders.Authorization, it) }
+            headers.forEach { (name, value) -> header(name, value) }
 
             if (body != null) {
                 bodyContentType?.let { contentType(it) }
@@ -246,6 +280,43 @@ internal class WebDavCloudFileStore(
             .joinToString("/")
     }
 
+    // 不同 WebDAV 服务返回的 XML 前缀不一致，这里只抽取 response/href，不依赖具体命名空间。
+    private fun parseFiles(xml: String, prefix: String): List<CloudFileInfo> {
+        return ResponseRegex.findAll(xml).mapNotNull { response ->
+            val href = HrefRegex.find(response.groupValues[1])?.groupValues?.get(1) ?: return@mapNotNull null
+            if (href.trimEnd().endsWith("/")) {
+                return@mapNotNull null
+            }
+
+            val name = decodeName(href)
+            if (SyncxBackupFiles.isManaged(name) && name.startsWith(prefix)) {
+                CloudFileInfo(name)
+            } else {
+                null
+            }
+        }.distinctBy { it.name }.toList()
+    }
+
+    private fun decodeName(href: String): String {
+        val raw = xmlUnescape(href)
+            .substringBefore('?')
+            .trimEnd('/')
+            .substringAfterLast('/')
+
+        return runCatching {
+            URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8")
+        }.getOrDefault(raw)
+    }
+
+    private fun xmlUnescape(value: String): String {
+        return value
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&amp;", "&")
+    }
+
     private fun httpDetail(code: Int): String = "HTTP $code"
 
     private fun Exception.asCloudStoreError(): CloudStoreError {
@@ -260,10 +331,23 @@ internal class WebDavCloudFileStore(
     private fun Exception.detail(): String = this::class.simpleName.orEmpty().ifBlank { "Error" }
 
     private companion object {
+        val Propfind = HttpMethod("PROPFIND")
         val WebDavMkcol = HttpMethod("MKCOL")
         val RedirectCodes = setOf(301, 302, 303, 307, 308)
         const val ProbeFileName = "2fas-syncx-probe.txt"
         const val ProbeContent = "ok"
         const val MaxBackupChars = 100 * 1024 * 1024
+
+        const val PropfindBody = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+            "<d:propfind xmlns:d=\"DAV:\"><d:prop><d:displayname/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>"
+
+        val ResponseRegex = Regex(
+            "<(?:[\\w.-]+:)?response\\b[^>]*>(.*?)</(?:[\\w.-]+:)?response>",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        val HrefRegex = Regex(
+            "<(?:[\\w.-]+:)?href\\b[^>]*>(.*?)</(?:[\\w.-]+:)?href>",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
     }
 }
