@@ -31,6 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.twofasapp.android.navigation.Navigator
@@ -876,54 +877,67 @@ private fun CloudFileRow(
     onDelete: (String) -> Unit,
 ) {
     val active = SyncxBackupFiles.isActive(file.name)
+    val date = file.lastModifiedMillis?.let(::formatFileDate)
+    val size = file.sizeBytes?.let(::formatFileSize)
 
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = enabled) { onRestore(file.name) }
             .padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = file.name,
-                style = MdtTheme.typo.xs.normal,
-                color = MdtTheme.color.onSurface,
-            )
-            if (active) {
-                Spacer(modifier = Modifier.height(2.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = stringResource(R.string.syncx_cloud_file_current),
-                    style = MdtTheme.typo.xs3.normal,
-                    color = MdtTheme.color.primary,
+                    text = file.name,
+                    style = MdtTheme.typo.xs.normal,
+                    color = MdtTheme.color.onSurface,
                 )
+                if (active) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = stringResource(R.string.syncx_cloud_file_current),
+                        style = MdtTheme.typo.xs3.normal,
+                        color = MdtTheme.color.primary,
+                    )
+                }
             }
 
-            val meta = listOfNotNull(
-                file.lastModifiedMillis?.let(::formatFileDate),
-                file.sizeBytes?.let(::formatFileSize),
-            ).joinToString(separator = " ")
-
-            if (meta.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = meta,
-                    style = MdtTheme.typo.xs3.normal,
-                    color = MdtTheme.color.onSurfaceVariant,
-                )
+            // 当前同步文件是自动同步的基准，界面上不提供删除入口。
+            if (active.not()) {
+                IconButton(
+                    onClick = { onDelete(file.name) },
+                    enabled = enabled,
+                ) {
+                    Icon(
+                        painter = MdtIcons.Delete,
+                        contentDescription = stringResource(R.string.syncx_cloud_file_delete_title),
+                        tint = MdtTheme.color.error,
+                    )
+                }
             }
         }
 
-        // 当前同步文件是自动同步的基准，界面上不提供删除入口。
-        if (active.not()) {
-            IconButton(
-                onClick = { onDelete(file.name) },
-                enabled = enabled,
+        if (date != null || size != null) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    painter = MdtIcons.Delete,
-                    contentDescription = stringResource(R.string.syncx_cloud_file_delete_title),
-                    tint = MdtTheme.color.error,
+                Text(
+                    text = date.orEmpty(),
+                    style = MdtTheme.typo.xs3.normal,
+                    color = MdtTheme.color.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = size.orEmpty(),
+                    style = MdtTheme.typo.xs3.normal,
+                    color = MdtTheme.color.onSurfaceVariant,
+                    textAlign = TextAlign.End,
                 )
             }
         }
