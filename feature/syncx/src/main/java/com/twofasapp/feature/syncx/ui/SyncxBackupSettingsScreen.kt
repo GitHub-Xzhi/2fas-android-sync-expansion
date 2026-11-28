@@ -20,6 +20,7 @@ import com.twofasapp.core.design.feature.settings.OptionEntry
 import com.twofasapp.core.design.feature.settings.OptionHeader
 import com.twofasapp.core.design.feature.settings.OptionHeaderContentPaddingFirst
 import com.twofasapp.core.design.foundation.dialog.ConfirmDialog
+import com.twofasapp.core.design.foundation.dialog.InfoDialog
 import com.twofasapp.core.design.foundation.dialog.PasswordDialog
 import com.twofasapp.core.design.foundation.topbar.TopAppBar
 import com.twofasapp.core.design.ktx.strings
@@ -58,6 +59,7 @@ internal fun SyncxBackupSettingsScreen(
         onDismissRemovePassword = viewModel::dismissRemovePassword,
         onDismissDeleteConfirm = viewModel::dismissDeleteConfirm,
         onDismissWipePassword = viewModel::dismissWipePassword,
+        onDismissDeleteError = viewModel::dismissDeleteError,
     )
 }
 
@@ -76,6 +78,7 @@ private fun SyncxBackupSettingsContent(
     onDismissRemovePassword: () -> Unit = {},
     onDismissDeleteConfirm: () -> Unit = {},
     onDismissWipePassword: () -> Unit = {},
+    onDismissDeleteError: () -> Unit = {},
 ) {
     val strings = LocalContext.strings
 
@@ -188,6 +191,14 @@ private fun SyncxBackupSettingsContent(
             confirmRequired = false,
             onPositive = onSubmitWipePassword,
             onNegative = onDismissWipePassword,
+        )
+    }
+
+    if (uiState.deleteFailed) {
+        InfoDialog(
+            onDismissRequest = onDismissDeleteError,
+            title = strings.commonError,
+            body = stringResource(R.string.syncx_error_unknown),
         )
     }
 }

@@ -399,6 +399,30 @@ def patch_cloud_module(upstream: Upstream) -> None:
     )
 
 
+def patch_wipe_work(upstream: Upstream) -> None:
+    """Google Drive 删除固定使用真实实现，避免被 SyncX 路由到 WebDAV/S3。"""
+    relative = "data/services/src/main/java/com/twofasapp/data/services/remote/WipeGoogleDriveWork.kt"
+
+    replace_once(
+        upstream,
+        relative,
+        "import org.koin.core.component.inject",
+        "import org.koin.core.component.inject\nimport org.koin.core.qualifier.named",
+        "WipeGoogleDriveWork named import",
+        lambda content: "import org.koin.core.qualifier.named" in content,
+    )
+
+    replace_once(
+        upstream,
+        relative,
+        "    private val googleDrive: GoogleDrive by inject()",
+        "    // Google Drive 删除必须命中真实实现，不能落到 SyncX 路由层。\n"
+        '    private val googleDrive: GoogleDrive by inject(qualifier = named("syncxGoogleDrive"))',
+        "WipeGoogleDriveWork qualified drive",
+        lambda content: "named(\"syncxGoogleDrive\")" in content,
+    )
+
+
 def patch_navigation(upstream: Upstream) -> None:
     """注册带 provider 参数的配置页路由。"""
     replace_once(
@@ -669,6 +693,7 @@ def main() -> None:
     patch_app(upstream)
     patch_koin(upstream)
     patch_cloud_module(upstream)
+    patch_wipe_work(upstream)
     patch_navigation(upstream)
     patch_backup_scope(upstream)
     patch_backup_screen(upstream)

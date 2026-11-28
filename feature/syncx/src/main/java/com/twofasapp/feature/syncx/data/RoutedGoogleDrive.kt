@@ -50,7 +50,7 @@ internal class RoutedGoogleDrive(
         }
     }
 
-    // 删除发生在状态被清空之后，所以要结合最后生效提供方判断该删哪一端。
+    // 删除只处理扩展提供方；Google Drive 的删除由限定实现直接执行，不经过这里。
     override suspend fun deleteBackupFiles(): GoogleDriveResult {
         val config = configStore.get()
         val currentStatus = backupLocalSource.getRemoteBackupStatus()
@@ -70,7 +70,7 @@ internal class RoutedGoogleDrive(
         }
 
         if (config.enabled.not() || provider == null) {
-            return fallback.deleteBackupFiles()
+            return GoogleDriveResult.Success
         }
 
         val store = storeFactory.create(config, provider)

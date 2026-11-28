@@ -5,7 +5,10 @@ import com.twofasapp.common.ktx.launchScoped
 import com.twofasapp.data.services.BackupRepository
 import com.twofasapp.data.services.domain.CloudSyncStatus
 import com.twofasapp.data.services.domain.CloudSyncTrigger
+import com.twofasapp.feature.syncx.data.CloudStoreFactory
+import com.twofasapp.feature.syncx.data.CloudWriteResult
 import com.twofasapp.feature.syncx.data.SyncxConfigStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
@@ -23,6 +26,7 @@ internal data class SyncxBackupSettingsUiState(
     val showDeleteConfirm: Boolean = false,
     val showWipePasswordDialog: Boolean = false,
     val passwordError: Boolean = false,
+    val deleteFailed: Boolean = false,
     val finishRequested: Boolean = false,
 )
 
@@ -30,6 +34,7 @@ internal data class SyncxBackupSettingsUiState(
 internal class SyncxBackupSettingsViewModel(
     private val backupRepository: BackupRepository,
     private val configStore: SyncxConfigStore,
+    private val storeFactory: CloudStoreFactory,
 ) : ViewModel() {
 
     val uiState = MutableStateFlow(SyncxBackupSettingsUiState())
@@ -150,21 +155,58 @@ internal class SyncxBackupSettingsViewModel(
         uiState.update { it.copy(showWipePasswordDialog = false, passwordError = false) }
     }
 
+    fun dismissDeleteError() {
+        uiState.update { it.copy(deleteFailed = false) }
+    }
+
     fun consumeFinish() {
         uiState.update { it.copy(finishRequested = false) }
     }
 
-    // 上游 Worker 会先清状态再删除远端文件，所以这里只负责触发删除。
+    // 扩展同步删除只命中当前 WebDAV/S3 远端文件，不触发上游清理 Google Drive 的 Worker。
     private fun deleteBackup() {
         launchScoped {
-            backupRepository.dispatchWipeData()
-            uiState.update {
-                it.copy(
-                    showDeleteConfirm = false,
-                    showWipePasswordDialog = false,
-                    passwordError = false,
-                    finishRequested = true,
-                )
+            val config = configStore.get()
+            val provider = config.providerFromAccount(uiState.value.account)
+            val store = provider?.let { storeFactory.create(config, it) }
+
+            val result = try {
+                store?.delete()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+
+            if (result is CloudWriteResult.Success) {
+                try {
+                    configStore.save(config.copy(enabled = false))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // 远端文件已删除，即使配置落盘失败也只清同步状态，避免再次自动上传。
+                }
+
+                backupRepository.setCloudSyncNotConfigured()
+                backupRepository.publishCloudSyncStatus(CloudSyncStatus.Default)
+                uiState.update {
+                    it.copy(
+                        showDeleteConfirm = false,
+                        showWipePasswordDialog = false,
+                        passwordError = false,
+                        deleteFailed = false,
+                        finishRequested = true,
+                    )
+                }
+            } else {
+                uiState.update {
+                    it.copy(
+                        showDeleteConfirm = false,
+                        showWipePasswordDialog = false,
+                        passwordError = false,
+                        deleteFailed = true,
+                    )
+                }
             }
         }
     }
