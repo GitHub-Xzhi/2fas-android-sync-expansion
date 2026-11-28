@@ -9,10 +9,83 @@
     <string name="syncx_backup_entry_subtitle">Sync the encrypted backup to your own storage</string>
     <string name="syncx_settings_title">Sync settings</string>
 
-    <!-- 模块 App 界面 -->
-    <string name="hook_note">LSPosed 模块已安装。请在 LSPosed 管理器中勾选本模块并重启，随后在官方 2FAS 的备份页即可看到扩展同步入口。</string>
-    <string name="hook_provider_webdav">WebDAV 同步</string>
-    <string name="hook_provider_s3">S3 同步</string>
-    <string name="hook_provider_webdav_desc">Nextcloud、群晖、Alist 或任何标准 WebDAV 服务</string>
-    <string name="hook_provider_s3_desc">AWS S3、MinIO、Cloudflare R2 或任何兼容 S3 的存储</string>
+    <!-- 模块 App 首页 -->
+    <string name="hook_note">The LSPosed module is installed. Enable it in LSPosed Manager and reboot, then the extended sync entries appear on the official 2FAS backup screen.</string>
+    <string name="hook_provider_webdav">WebDAV Sync</string>
+    <string name="hook_provider_s3">S3 Sync</string>
+    <string name="hook_provider_webdav_desc">Nextcloud, Synology, Alist or any standard WebDAV server</string>
+    <string name="hook_provider_s3_desc">AWS S3, MinIO, Cloudflare R2 or any S3-compatible storage</string>
+
+    <!-- 通用 -->
+    <string name="syncx_back">Back</string>
+    <string name="syncx_enable">Enable sync</string>
+    <string name="syncx_status">Status</string>
+    <string name="syncx_status_enabled">Enabled</string>
+    <string name="syncx_status_disabled">Disabled</string>
+    <string name="syncx_status_active">Active</string>
+    <string name="syncx_last_sync">Last sync</string>
+    <string name="syncx_never">Never</string>
+    <string name="syncx_test_connection">Test connection</string>
+    <string name="syncx_save">Save</string>
+    <string name="syncx_save_failed">Save failed</string>
+    <string name="syncx_testing">Testing…</string>
+    <string name="syncx_test_success">Connection test succeeded</string>
+    <string name="syncx_test_failed">Connection test failed</string>
+
+    <!-- 配置表单 -->
+    <string name="syncx_field_server_url">Server URL</string>
+    <string name="syncx_field_username">Username</string>
+    <string name="syncx_field_password">Password</string>
+    <string name="syncx_field_directory">Directory</string>
+    <string name="syncx_field_use_https">Use HTTPS</string>
+    <string name="syncx_field_endpoint">Endpoint</string>
+    <string name="syncx_field_region">Region</string>
+    <string name="syncx_field_bucket">Bucket</string>
+    <string name="syncx_field_prefix">Prefix</string>
+    <string name="syncx_field_access_key">Access Key</string>
+    <string name="syncx_field_secret_key">Secret Key</string>
+    <string name="syncx_field_session_token">Session Token (optional)</string>
+    <string name="syncx_field_path_style">Path style</string>
+
+    <!-- 启用/停用确认 -->
+    <string name="syncx_enable_confirm_title">Enable extended sync</string>
+    <string name="syncx_enable_confirm_msg">The cloud account will be set to:\n%s</string>
+    <string name="syncx_disable_confirm_title">Disable sync</string>
+    <string name="syncx_disable_confirm_msg">Cloud files will not be deleted.</string>
+    <string name="syncx_confirm">Confirm</string>
+    <string name="syncx_cancel">Cancel</string>
+
+    <!-- 同步设置 -->
+    <string name="syncx_account">Sync account</string>
+    <string name="syncx_not_configured">Not configured</string>
+    <string name="syncx_sync_now">Sync now</string>
+    <string name="syncx_cmd_sent">Command sent</string>
+    <string name="syncx_sync_status_label">Sync status</string>
+    <string name="syncx_sync_status_syncing">Syncing</string>
+    <string name="syncx_sync_status_synced">Synced</string>
+    <string name="syncx_sync_status_error">Sync error</string>
+    <string name="syncx_sync_status_default">Idle</string>
+    <string name="syncx_encrypted">Encrypted</string>
+    <string name="syncx_plain">Not encrypted</string>
+    <string name="syncx_password_title">Backup password</string>
+    <string name="syncx_password_hint">Leave empty if the backup is not encrypted</string>
+    <string name="syncx_wipe">Delete cloud backup</string>
+    <string name="syncx_wipe_confirm_title">Delete extended cloud backup</string>
+    <string name="syncx_wipe_confirm_msg">Delete WebDAV/S3 cloud backups? Google Drive is not affected.</string>
+    <string name="syncx_wipe_done">Deleted</string>
+
+    <!-- 校验错误 -->
+    <string name="syncx_err_webdav_url">Invalid server URL</string>
+    <string name="syncx_err_webdav_http">http:// address is not allowed when HTTPS is on</string>
+    <string name="syncx_err_s3_endpoint">Invalid endpoint</string>
+    <string name="syncx_err_s3_http">http:// endpoint is not allowed when HTTPS is on</string>
+    <string name="syncx_err_s3_region">Region is required</string>
+    <string name="syncx_err_s3_bucket">Bucket is required and must not contain /</string>
+    <string name="syncx_err_s3_access_key">Access Key is required</string>
+    <string name="syncx_err_s3_secret_key">Secret Key is required</string>
+    <string name="syncx_err_configuration">Configuration is invalid</string>
+    <string name="syncx_err_auth">Authentication failed</string>
+    <string name="syncx_err_network">Network unavailable</string>
+    <string name="syncx_err_http">Server error</string>
+    <string name="syncx_err_unknown">Unknown error</string>
 </resources>

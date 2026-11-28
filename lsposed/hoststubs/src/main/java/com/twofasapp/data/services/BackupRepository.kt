@@ -3,6 +3,7 @@
 package com.twofasapp.data.services
 
 import com.twofasapp.data.services.domain.CloudBackupStatus
+import com.twofasapp.data.services.domain.CloudSyncStatus
 import com.twofasapp.data.services.domain.CloudSyncTrigger
 import kotlinx.coroutines.flow.Flow
 
@@ -14,4 +15,6 @@ interface BackupRepository {
     suspend fun setCloudSyncNotConfigured()
 
     fun observeCloudBackupStatus(): Flow<CloudBackupStatus>
+
+    fun observeCloudSyncStatus(): Flow<CloudSyncStatus>
 }

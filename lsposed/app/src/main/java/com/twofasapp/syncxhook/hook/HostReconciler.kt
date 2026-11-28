@@ -1,14 +1,17 @@
 package com.twofasapp.syncxhook.hook
 
 import android.app.Application
+import android.os.Bundle
 import android.util.Log
 import com.twofasapp.data.services.BackupRepository
 import com.twofasapp.data.services.domain.CloudSyncAccounts
+import com.twofasapp.data.services.domain.CloudSyncStatus
 import com.twofasapp.data.services.domain.CloudSyncTrigger
 import com.twofasapp.data.services.local.BackupLocalSource
 import com.twofasapp.data.services.local.model.RemoteBackupStatusEntity
 import com.twofasapp.feature.syncx.data.SyncxConfig
 import com.twofasapp.feature.syncx.data.SyncxProvider
+import com.twofasapp.syncxhook.config.ConfigContracts
 import com.twofasapp.syncxhook.config.HookConfigStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,7 +22,8 @@ import kotlinx.coroutines.launch
 import org.koin.core.context.GlobalContext
 
 // 状态协调：官方 App 的 UI 无法直接驱动扩展同步，
-// 这里在宿主进程内观察「配置流 × 备份状态流」，把配置变化翻译成上游的云同步调用。
+// 这里在宿主进程内观察「配置流 × 备份状态流 × 同步状态流」，
+// 把配置变化翻译成上游的云同步调用，并把状态快照推给模块 App 的同步设置页。
 class HostReconciler(
     private val appContext: Application,
     private val configStore: HookConfigStore,
@@ -35,8 +39,13 @@ class HostReconciler(
             combine(
                 configStore.flow.filterNotNull(),
                 backupLocalSource().observeRemoteBackupStatus(),
-            ) { config, status -> config.normalized() to status }
-                .collect { (config, status) -> reconcile(config, status) }
+                backupRepository().observeCloudSyncStatus(),
+            ) { config, status, syncStatus ->
+                Triple(config.normalized(), status, syncStatus)
+            }.collect { (config, status, syncStatus) ->
+                reconcile(config, status)
+                pushSnapshot(status, syncStatus)
+            }
         }
     }
 
@@ -79,5 +88,29 @@ class HostReconciler(
                 if (lastSync > 0) CloudSyncTrigger.AppStart else CloudSyncTrigger.FirstConnect,
             )
         }
+    }
+
+    // 把云状态快照写入模块 App，同步设置页据此显示账号、状态与最后同步时间。
+    private fun pushSnapshot(status: RemoteBackupStatusEntity, syncStatus: CloudSyncStatus) {
+        runCatching {
+            val payload = Bundle().apply {
+                putString(ConfigContracts.KEY_ACCOUNT, status.account)
+                putString(ConfigContracts.KEY_STATE, status.state.name)
+                putLong(ConfigContracts.KEY_LAST_SYNC, status.lastSyncMillis)
+                putString(ConfigContracts.KEY_REFERENCE, status.reference)
+                putString(ConfigContracts.KEY_SYNC_STATUS, syncStatus::class.simpleName)
+            }
+
+            appContext.contentResolver.call(
+                ConfigContracts.SNAPSHOT_URI,
+                ConfigContracts.METHOD_PUT_SNAPSHOT,
+                null,
+                payload,
+            )
+        }.onFailure { Log.w(Tag, "pushSnapshot failed", it) }
+    }
+
+    private companion object {
+        const val Tag = "SyncxHook"
     }
 }

@@ -2,6 +2,7 @@ package com.twofasapp.syncxhook.config
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
@@ -54,6 +55,23 @@ class SyncxConfigProvider : ContentProvider() {
                 Bundle.EMPTY
             }
 
+            // 宿主进程推送的云同步状态快照：写普通偏好并通知同步设置页刷新。
+            ConfigContracts.METHOD_PUT_SNAPSHOT -> {
+                val appContext = context ?: return null
+                val snapshotPrefs = appContext.getSharedPreferences(SnapshotPrefsFile, Context.MODE_PRIVATE)
+
+                snapshotPrefs.edit().apply {
+                    putString(ConfigContracts.KEY_ACCOUNT, extras?.getString(ConfigContracts.KEY_ACCOUNT))
+                    putString(ConfigContracts.KEY_STATE, extras?.getString(ConfigContracts.KEY_STATE))
+                    putLong(ConfigContracts.KEY_LAST_SYNC, extras?.getLong(ConfigContracts.KEY_LAST_SYNC) ?: 0L)
+                    putString(ConfigContracts.KEY_REFERENCE, extras?.getString(ConfigContracts.KEY_REFERENCE))
+                    putString(ConfigContracts.KEY_SYNC_STATUS, extras?.getString(ConfigContracts.KEY_SYNC_STATUS))
+                }.commit()
+
+                appContext.contentResolver.notifyChange(ConfigContracts.SNAPSHOT_URI, null)
+                Bundle.EMPTY
+            }
+
             else -> null
         }
     }
@@ -78,4 +96,8 @@ class SyncxConfigProvider : ContentProvider() {
         selection: String?,
         selectionArgs: Array<out String>?,
     ): Int = 0
+
+    private companion object {
+        const val SnapshotPrefsFile = "2fas-syncx-snapshot"
+    }
 }

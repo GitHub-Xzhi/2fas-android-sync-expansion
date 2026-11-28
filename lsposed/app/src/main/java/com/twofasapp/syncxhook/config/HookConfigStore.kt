@@ -34,9 +34,10 @@ class HookConfigStore(
 
     init {
         // 模块 App 保存配置后 notifyChange，这里在宿主进程内重载。
+        // 只监听配置 URI 本身，不跟随快照 URI（notifyForDescendants=false）。
         appContext.contentResolver.registerContentObserver(
             ConfigContracts.CONTENT_URI,
-            true,
+            false,
             object : ContentObserver(Handler(Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean) {
                     GlobalScope.launch { refresh() }
