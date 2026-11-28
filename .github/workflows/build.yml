@@ -202,24 +202,59 @@ jobs:
         working-directory: .work/upstream
         run: ./gradlew :app:assembleRelease -x :app:uploadCrashlyticsMappingFileRelease --no-daemon --stacktrace
 
+      # 同步构建 LSPosed 模块：签名材料与 syncx 构建共用一套，写入 lsposed/config/。
+      - name: Build SyncXHook APK
+        if: steps.metadata.outputs.skip != 'true'
+        working-directory: lsposed
+        run: |
+          set -euo pipefail
+          mkdir -p config
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 -d > config/release_upload.jks
+
+          cat > config/config.properties <<EOF
+          releaseUpload.storeFile=release_upload.jks
+          releaseUpload.storePassword=$SIGNING_STORE_PASSWORD
+          releaseUpload.keyAlias=$SIGNING_KEY_ALIAS
+          releaseUpload.keyPassword=$SIGNING_KEY_PASSWORD
+          EOF
+
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+
       # 重命名 APK 并生成 sha256，方便用户确认下载文件是否完整。
-      - name: Package artifact
+      - name: Package artifacts
         if: steps.metadata.outputs.skip != 'true'
         id: package
         run: |
           set -euo pipefail
           APK="$(find "$WORKDIR/app/build/outputs/apk/release" -maxdepth 1 -type f -name '*.apk' | head -n 1)"
+          HOOK_APK="$(find lsposed/app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' | head -n 1)"
 
           if [[ -z "$APK" ]]; then
             echo "No release APK produced." >&2
             exit 1
           fi
+          if [[ -z "$HOOK_APK" ]]; then
+            echo "No SyncXHook APK produced." >&2
+            exit 1
+          fi
 
           ARTIFACT="2FAS-SyncX-${{ steps.metadata.outputs.safe_ref }}-${{ steps.metadata.outputs.short_sha }}.apk"
+          HOOK_ARTIFACT="2FAS-SyncXHook-${{ steps.metadata.outputs.safe_ref }}-${{ steps.metadata.outputs.short_sha }}.apk"
+
           cp "$APK" "$ARTIFACT"
           sha256sum "$ARTIFACT" > "$ARTIFACT.sha256"
+
+          cp "$HOOK_APK" "$HOOK_ARTIFACT"
+          sha256sum "$HOOK_ARTIFACT" > "$HOOK_ARTIFACT.sha256"
+
           echo "apk=$ARTIFACT" >> "$GITHUB_OUTPUT"
-          echo "Built $ARTIFACT"
+          echo "hook_apk=$HOOK_ARTIFACT" >> "$GITHUB_OUTPUT"
+          echo "Built $ARTIFACT and $HOOK_ARTIFACT"
 
       - name: Upload build artifact
         if: steps.metadata.outputs.skip != 'true'
@@ -229,6 +264,8 @@ jobs:
           path: |
             ${{ steps.package.outputs.apk }}
             ${{ steps.package.outputs.apk }}.sha256
+            ${{ steps.package.outputs.hook_apk }}
+            ${{ steps.package.outputs.hook_apk }}.sha256
           if-no-files-found: error
 
       # 定时和手动构建发布 Release；push 只上传 workflow artifact。
@@ -240,6 +277,7 @@ jobs:
           SHA: ${{ steps.metadata.outputs.sha }}
           OUR_SHA: ${{ steps.metadata.outputs.our_sha }}
           APK: ${{ steps.package.outputs.apk }}
+          HOOK_APK: ${{ steps.package.outputs.hook_apk }}
         run: |
           set -euo pipefail
 
@@ -247,12 +285,14 @@ jobs:
           Extension commit: \`$OUR_SHA\`.
 
           Added sync providers: WebDAV and S3-compatible storage.
-          Application ID: \`com.twofasapp.syncx\` (can be installed beside the official 2FAS app)."
+
+          - \`$APK\` — modified app \`com.twofasapp.syncx\` (installs beside the official 2FAS app)
+          - \`$HOOK_APK\` — LSPosed module \`com.twofasapp.syncxhook\` (injects the same sync providers into the official \`com.twofasapp\`; requires LSPosed)"
 
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "$APK" "$APK.sha256" --clobber
+            gh release upload "$RELEASE_TAG" "$APK" "$APK.sha256" "$HOOK_APK" "$HOOK_APK.sha256" --clobber
           else
-            gh release create "$RELEASE_TAG" "$APK" "$APK.sha256" \
+            gh release create "$RELEASE_TAG" "$APK" "$APK.sha256" "$HOOK_APK" "$HOOK_APK.sha256" \
               --title "2FAS SyncX $REF" \
               --notes "$NOTES" \
               --latest
