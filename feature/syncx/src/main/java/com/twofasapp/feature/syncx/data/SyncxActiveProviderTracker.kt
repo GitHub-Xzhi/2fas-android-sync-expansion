@@ -1,6 +1,7 @@
 package com.twofasapp.feature.syncx.data
 
 import android.content.Context
+import com.twofasapp.data.services.domain.CloudSyncAccounts
 import com.twofasapp.data.services.local.BackupLocalSource
 import com.twofasapp.data.services.local.model.RemoteBackupStatusEntity
 import kotlinx.coroutines.CoroutineDispatcher
@@ -36,8 +37,8 @@ internal class SyncxActiveProviderTracker(
             backupLocalSource.observeRemoteBackupStatus().collect { status ->
                 if (status.state == RemoteBackupStatusEntity.State.ACTIVE) {
                     val provider = when {
-                        status.account?.startsWith(WebDavAccountPrefix) == true -> TrackedProvider.WEBDAV
-                        status.account?.startsWith(S3AccountPrefix) == true -> TrackedProvider.S3
+                        status.account?.startsWith(CloudSyncAccounts.WEBDAV_PREFIX) == true -> TrackedProvider.WEBDAV
+                        status.account?.startsWith(CloudSyncAccounts.S3_PREFIX) == true -> TrackedProvider.S3
                         else -> TrackedProvider.GOOGLE
                     }
 

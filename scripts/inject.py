@@ -122,6 +122,20 @@ def copy_feature_module(upstream: Upstream) -> None:
     log("copied feature/syncx module")
 
 
+def copy_cloud_accounts(upstream: Upstream) -> None:
+    """在 data:services 放一个共享的账号前缀判断，供 Google Drive 与扩展同步共用。"""
+    source = ROOT / "ci" / "patches" / "CloudSyncAccounts.kt"
+    if not source.is_file():
+        fail(f"Missing shared account helper: {source}")
+
+    target = upstream.path(
+        "data/services/src/main/java/com/twofasapp/data/services/domain/CloudSyncAccounts.kt"
+    )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+    log("copied CloudSyncAccounts helper")
+
+
 def validate_upstream(upstream: Upstream) -> None:
     """先确认目录像 2FAS 源码，再开始改文件。"""
     if not upstream.path("settings.gradle.kts").is_file():
@@ -431,6 +445,128 @@ def patch_navigation(upstream: Upstream) -> None:
     )
 
 
+def patch_backup_scope(upstream: Upstream) -> None:
+    """让 Google Drive 的同步设置与开关忽略扩展同步占用的状态。"""
+    settings_relative = (
+        "feature/backup/src/main/java/com/twofasapp/feature/backup/ui/backupsettings/"
+        "BackupSettingsViewModel.kt"
+    )
+
+    replace_once(
+        upstream,
+        settings_relative,
+        "import com.twofasapp.data.services.domain.CloudSyncTrigger",
+        "import com.twofasapp.data.services.domain.CloudBackupStatus\n"
+        "import com.twofasapp.data.services.domain.CloudSyncAccounts\n"
+        "import com.twofasapp.data.services.domain.CloudSyncStatus\n"
+        "import com.twofasapp.data.services.domain.CloudSyncTrigger",
+        "BackupSettingsViewModel imports",
+        lambda content: "import com.twofasapp.data.services.domain.CloudSyncAccounts" in content,
+    )
+
+    replace_once(
+        upstream,
+        settings_relative,
+        "import kotlinx.coroutines.flow.MutableStateFlow\n",
+        "import kotlinx.coroutines.flow.MutableStateFlow\n"
+        "import kotlinx.coroutines.flow.combine\n",
+        "BackupSettingsViewModel combine import",
+        lambda content: "import kotlinx.coroutines.flow.combine" in content,
+    )
+
+    old_settings_collect = "\n".join(
+        [
+            "            backupRepository.observeCloudBackupStatus().collect { cloudBackupStatus ->",
+            "                uiState.update {",
+            "                    it.copy(",
+            "                        syncActive = cloudBackupStatus.active,",
+            "                        account = cloudBackupStatus.account.orEmpty(),",
+            "                        encrypted = cloudBackupStatus.encrypted,",
+            "                        lastSyncMillis = cloudBackupStatus.lastSyncMillis,",
+            "                    )",
+            "                }",
+            "            }",
+        ]
+    )
+
+    new_settings_collect = "\n".join(
+        [
+            "            combine(",
+            "                backupRepository.observeCloudBackupStatus(),",
+            "                backupRepository.observeCloudSyncStatus(),",
+            "            ) { rawBackupStatus, rawSyncStatus -> rawBackupStatus to rawSyncStatus }",
+            "                .collect { (rawBackupStatus, rawSyncStatus) ->",
+            "                    // 扩展同步使用带前缀的账号，Google Drive 设置页不读取这类状态。",
+            "                    val syncxActive = CloudSyncAccounts.isSyncx(rawBackupStatus.account)",
+            "                    val cloudBackupStatus = if (syncxActive) CloudBackupStatus(active = false) else rawBackupStatus",
+            "",
+            "                    uiState.update {",
+            "                        it.copy(",
+            "                            syncActive = cloudBackupStatus.active,",
+            "                            account = cloudBackupStatus.account.orEmpty(),",
+            "                            encrypted = cloudBackupStatus.encrypted,",
+            "                            lastSyncMillis = cloudBackupStatus.lastSyncMillis,",
+            "                            syncStatus = if (syncxActive) CloudSyncStatus.Default else rawSyncStatus,",
+            "                        )",
+            "                    }",
+            "                }",
+        ]
+    )
+
+    replace_once(
+        upstream,
+        settings_relative,
+        old_settings_collect,
+        new_settings_collect,
+        "BackupSettingsViewModel scoped collect",
+        lambda content: "val cloudBackupStatus = if (syncxActive)" in content,
+    )
+
+    replace_once(
+        upstream,
+        settings_relative,
+        "        launchScoped {\n"
+        "            backupRepository.observeCloudSyncStatus().collect { syncStatus ->\n"
+        "                uiState.update {\n"
+        "                    it.copy(syncStatus = syncStatus)\n"
+        "                }\n"
+        "            }\n"
+        "        }\n"
+        "\n",
+        "",
+        "BackupSettingsViewModel remove unscoped status collector",
+        lambda content: "observeCloudSyncStatus().collect { syncStatus ->" not in content,
+    )
+
+    backup_relative = (
+        "feature/backup/src/main/java/com/twofasapp/feature/backup/ui/backup/BackupViewModel.kt"
+    )
+
+    replace_once(
+        upstream,
+        backup_relative,
+        "import com.twofasapp.data.services.domain.CloudSyncError",
+        "import com.twofasapp.data.services.domain.CloudBackupStatus\n"
+        "import com.twofasapp.data.services.domain.CloudSyncAccounts\n"
+        "import com.twofasapp.data.services.domain.CloudSyncError",
+        "BackupViewModel imports",
+        lambda content: "import com.twofasapp.data.services.domain.CloudSyncAccounts" in content,
+    )
+
+    replace_once(
+        upstream,
+        backup_relative,
+        "            ) { a, b -> Pair(a, b) }.collect { (cloudBackupStatus, cloudSyncStatus) ->",
+        "            ) { a, b -> Pair(a, b) }.collect { (rawBackupStatus, rawSyncStatus) ->\n"
+        "                // 扩展同步生效时，Google Drive 开关必须保持关闭，不能沿用扩展的同步状态。\n"
+        "                val syncxActive = CloudSyncAccounts.isSyncx(rawBackupStatus.account)\n"
+        "                val cloudBackupStatus = if (syncxActive) CloudBackupStatus(active = false) else rawBackupStatus\n"
+        "                val cloudSyncStatus = if (syncxActive) CloudSyncStatus.Default else rawSyncStatus",
+        "BackupViewModel scoped collect",
+        lambda content: "val cloudBackupStatus = if (syncxActive)" in content,
+    )
+
+
 def patch_backup_screen(upstream: Upstream) -> None:
     """在备份页追加 WebDAV、S3 和同步设置入口。"""
     relative = "feature/backup/src/main/java/com/twofasapp/feature/backup/ui/backup/BackupScreen.kt"
@@ -529,10 +665,12 @@ def main() -> None:
     log(f"upstream: {upstream.root}")
 
     copy_feature_module(upstream)
+    copy_cloud_accounts(upstream)
     patch_app(upstream)
     patch_koin(upstream)
     patch_cloud_module(upstream)
     patch_navigation(upstream)
+    patch_backup_scope(upstream)
     patch_backup_screen(upstream)
 
     generate_localizations(upstream)

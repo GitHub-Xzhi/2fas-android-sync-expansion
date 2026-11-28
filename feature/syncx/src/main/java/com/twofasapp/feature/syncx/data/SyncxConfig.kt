@@ -1,13 +1,14 @@
 package com.twofasapp.feature.syncx.data
 
+import com.twofasapp.data.services.domain.CloudSyncAccounts
 import kotlinx.serialization.Serializable
 
 // 与上游 Google Drive 实现保持一致，扩展同步也使用同一个备份文件名。
 internal const val SyncxBackupFileName = "2fas-backup-v4.json"
 
 // 账号字段带有此前缀时，才把当前同步路由到对应扩展提供方。
-internal const val WebDavAccountPrefix = "WebDAV · "
-internal const val S3AccountPrefix = "S3 · "
+private const val WebDavAccountPrefix = CloudSyncAccounts.WEBDAV_PREFIX
+private const val S3AccountPrefix = CloudSyncAccounts.S3_PREFIX
 
 @Serializable
 internal enum class SyncxProvider {
@@ -83,3 +84,4 @@ internal data class SyncxConfig(
         }
     }
 }
+

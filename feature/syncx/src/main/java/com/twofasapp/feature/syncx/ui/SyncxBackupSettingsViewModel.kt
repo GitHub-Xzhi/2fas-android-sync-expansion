@@ -5,7 +5,10 @@ import com.twofasapp.common.ktx.launchScoped
 import com.twofasapp.data.services.BackupRepository
 import com.twofasapp.data.services.domain.CloudSyncStatus
 import com.twofasapp.data.services.domain.CloudSyncTrigger
+import com.twofasapp.feature.syncx.data.SyncxConfigStore
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.update
 
 internal data class SyncxBackupSettingsUiState(
@@ -23,31 +26,38 @@ internal data class SyncxBackupSettingsUiState(
     val finishRequested: Boolean = false,
 )
 
-// WebDAV/S3 专用设置页，避免复用 Google Drive 区域的同步设置文案。
+// WebDAV/S3 专用设置页，只读取扩展同步自己的状态，不展示 Google Drive 的账号与同步进度。
 internal class SyncxBackupSettingsViewModel(
     private val backupRepository: BackupRepository,
+    private val configStore: SyncxConfigStore,
 ) : ViewModel() {
 
     val uiState = MutableStateFlow(SyncxBackupSettingsUiState())
 
     init {
-        launchScoped {
-            backupRepository.observeCloudBackupStatus().collect { status ->
-                uiState.update {
-                    it.copy(
-                        syncActive = status.active,
-                        account = status.account.orEmpty(),
-                        encrypted = status.encrypted,
-                        lastSyncMillis = status.lastSyncMillis,
-                    )
-                }
-            }
-        }
+        // 先预热配置，combine 才能拿到非空配置判断当前生效提供方。
+        launchScoped { configStore.get() }
 
         launchScoped {
-            backupRepository.observeCloudSyncStatus().collect { status ->
-                uiState.update { it.copy(syncStatus = status) }
-            }
+            combine(
+                configStore.flow.filterNotNull(),
+                backupRepository.observeCloudBackupStatus(),
+                backupRepository.observeCloudSyncStatus(),
+            ) { config, cloudStatus, syncStatus -> Triple(config, cloudStatus, syncStatus) }
+                .collect { (config, cloudStatus, syncStatus) ->
+                    val provider = config.providerFromAccount(cloudStatus.account)
+                    val scopedActive = cloudStatus.active && config.enabled && provider != null
+
+                    uiState.update {
+                        it.copy(
+                            syncActive = scopedActive,
+                            account = if (scopedActive) cloudStatus.account.orEmpty() else "",
+                            encrypted = scopedActive && cloudStatus.encrypted,
+                            lastSyncMillis = if (scopedActive) cloudStatus.lastSyncMillis else 0L,
+                            syncStatus = if (scopedActive) syncStatus else CloudSyncStatus.Default,
+                        )
+                    }
+                }
         }
 
         launchScoped {
