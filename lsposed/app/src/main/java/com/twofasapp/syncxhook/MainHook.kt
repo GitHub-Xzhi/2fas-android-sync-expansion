@@ -1,6 +1,7 @@
 package com.twofasapp.syncxhook
 
 import com.twofasapp.syncxhook.hook.DataLayerHooks
+import com.twofasapp.syncxhook.hook.UiEntryHook
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 
@@ -13,6 +14,7 @@ class MainHook : IXposedHookLoadPackage {
         }
 
         DataLayerHooks.install(lpparam.classLoader)
+        UiEntryHook.install(lpparam.classLoader)
     }
 
     private companion object {

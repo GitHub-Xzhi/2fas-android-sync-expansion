@@ -30,12 +30,13 @@
             </intent-filter>
         </activity>
 
+        <!-- 由官方 2FAS 进程内注入入口打开：必须 exported 才能跨应用启动。 -->
         <activity
             android:name=".ui.SettingsActivity"
-            android:exported="false" />
+            android:exported="true" />
         <activity
             android:name=".ui.BackupSettingsActivity"
-            android:exported="false" />
+            android:exported="true" />
 
         <!-- 配置共享：宿主进程通过 call() 读写，模块 App 进程直接读写并 notifyChange。 -->
         <provider
