@@ -1,26 +1,22 @@
 package com.twofasapp.syncxhook.config
 
 import android.content.Context
-import android.database.ContentObserver
-import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
+import android.util.Log
 import com.twofasapp.feature.syncx.data.SyncxConfig
 import com.twofasapp.feature.syncx.data.SyncxConfigStoreLike
-import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
 
-// 宿主进程的配置桥接实现：配置本体存于模块 App 的加密偏好，
-// 这里经 ContentResolver.call() 读写，并监听 URI 变更自动重载。
-class HookConfigStore(
-    context: Context,
-) : SyncxConfigStoreLike {
+// 宿主进程内的配置存储：直接读写官方 App 自己的 files 目录。
+// Android 11+ 的包可见性会拦掉「宿主访问模块 App 的 ContentProvider / package context」，
+// 因此配置不再跨进程，而是落在宿主私有目录里，由注入界面直接读写。
+class HookConfigStore(context: Context) : SyncxConfigStoreLike {
 
-    private val appContext = context.applicationContext
+    private val file = File(context.applicationContext.filesDir, FileName)
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -32,52 +28,37 @@ class HookConfigStore(
 
     override val flow: StateFlow<SyncxConfig?> = configFlow.asStateFlow()
 
-    init {
-        // 模块 App 保存配置后 notifyChange，这里在宿主进程内重载。
-        // 只监听配置 URI 本身，不跟随快照 URI（notifyForDescendants=false）。
-        appContext.contentResolver.registerContentObserver(
-            ConfigContracts.CONTENT_URI,
-            false,
-            object : ContentObserver(Handler(Looper.getMainLooper())) {
-                override fun onChange(selfChange: Boolean) {
-                    GlobalScope.launch { refresh() }
-                }
-            },
-        )
-    }
-
     override suspend fun get(): SyncxConfig {
         configFlow.value?.let { return it }
         return refresh()
     }
 
-    // 宿主侧写入（RoutedGoogleDrive 更新 lastSync 时）回写模块 App 的加密偏好。
     override suspend fun save(config: SyncxConfig) {
         val normalized = config.normalized()
-        val payload = Bundle().apply {
-            putString(ConfigContracts.KEY_CONFIG, json.encodeToString(normalized))
-        }
 
-        appContext.contentResolver.call(
-            ConfigContracts.CONTENT_URI,
-            ConfigContracts.METHOD_SET_CONFIG,
-            null,
-            payload,
-        )
+        runCatching {
+            file.parentFile?.mkdirs()
+            file.writeText(json.encodeToString(normalized))
+        }.onFailure { Log.w(Tag, "save config failed", it) }
 
-        // 本地流立即生效；模块 App 的 notifyChange 之后观察者会再刷新一次，结果一致。
         configFlow.value = normalized
     }
 
-    suspend fun refresh(): SyncxConfig {
+    fun refresh(): SyncxConfig {
         val loaded = runCatching {
-            appContext.contentResolver
-                .call(ConfigContracts.CONTENT_URI, ConfigContracts.METHOD_GET_CONFIG, null, null)
-                ?.getString(ConfigContracts.KEY_CONFIG)
-                ?.let { raw -> json.decodeFromString<SyncxConfig>(raw).normalized() }
-        }.getOrNull() ?: SyncxConfig()
+            if (file.isFile) {
+                json.decodeFromString<SyncxConfig>(file.readText()).normalized()
+            } else {
+                SyncxConfig()
+            }
+        }.getOrElse { SyncxConfig() }
 
         configFlow.value = loaded
         return loaded
+    }
+
+    private companion object {
+        const val Tag = "SyncxHook"
+        const val FileName = "syncx_config.json"
     }
 }
