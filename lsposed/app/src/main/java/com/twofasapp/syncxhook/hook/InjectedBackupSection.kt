@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Composer
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,7 +21,7 @@ import com.twofasapp.syncxhook.ui.SyncxText
 // 因此这里用 Material3 自绘同款列表项，只依赖宿主 Compose 主题。
 // 由 UiEntryHook 在宿主 OptionHeader("文件备份") 渲染前调用。
 @Composable
-fun InjectedBackupSection(composer: Composer, changed: Int) {
+fun InjectedBackupSection() {
     val text = remember { SyncxText.forHost() }
 
     Column(modifier = Modifier.fillMaxWidth()) {
