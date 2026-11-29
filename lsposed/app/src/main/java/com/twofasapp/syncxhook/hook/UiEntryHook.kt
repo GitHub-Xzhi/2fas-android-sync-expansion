@@ -1,70 +1,126 @@
 package com.twofasapp.syncxhook.hook
 
+import android.app.Activity
 import android.util.Log
-import androidx.compose.runtime.Composer
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.Toast
 import com.twofasapp.syncxhook.HostState
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
-import java.lang.reflect.Method
+import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicInteger
 
 // 备份页入口注入：Hook 官方 OptionHeader 组合函数，
-// 在"文件备份"标题渲染前插入「其他同步方式」区块（对齐变体 BackupScreen 的注入位置）。
+// 命中「文件备份」标题时把扩展同步区块插入当前 Activity 的 View 树。
 object UiEntryHook {
 
     private const val Tag = "SyncxHook"
     private const val OptionHeaderClass = "com.twofasapp.core.design.feature.settings.OptionHeaderKt"
     private const val BackupLocalHeaderRes = "backup__file_backup"
+    private const val SectionTag = "syncx_section_view"
 
     fun install(classLoader: ClassLoader) {
-        runCatching {
-            val optionHeaderClass = XposedHelpers.findClass(OptionHeaderClass, classLoader)
+        runCatching { installOptionHeaderHook(classLoader) }
+            .onFailure { Log.w(Tag, "OptionHeader hook failed", it) }
 
-            // OptionHeader 的编译产物签名随默认参数变化：
-            // 官方 6.1.0 为 (String, Modifier, PaddingValues, Composer, int, int)。
-            // 这里按方法名挂载全部重载，参数在回调里按类型判断，避免签名漂移导致静默失配。
-            val hooked = XposedBridge.hookAllMethods(
-                optionHeaderClass,
-                "OptionHeader",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        val probe = probeCounter.getAndIncrement()
-                        if (probe < ProbeLimit) {
-                            Log.i(
-                                Tag,
-                                "OptionHeader hit argc=${param.args.size} text=${param.args.getOrNull(0)} " +
-                                    "arg3=${param.args.getOrNull(3)?.javaClass?.simpleName}",
-                            )
-                        }
-
-                        val text = param.args.getOrNull(0) as? String ?: return
-                        val expected = backupLocalHeaderText() ?: return
-                        if (text != expected) {
-                            return
-                        }
-
-                        val composer = param.args.getOrNull(3) as? Composer ?: return
-                        val changed = param.args.getOrNull(4) as? Int ?: 0
-
-                        // 在原调用前执行注入区块；注入区块内部的文本来自内置文案，不会递归命中。
-                        Log.i(Tag, "inject syncx section")
-                        invokeInjectedSection(composer, changed)
-                    }
-                },
-            )
-
-            Log.i(Tag, "OptionHeader hook installed, methods=${hooked.size}")
-        }.onFailure { Log.w(Tag, "OptionHeader hook failed", it) }
+        runCatching { installActivityHook(classLoader) }
+            .onFailure { Log.w(Tag, "Activity hook failed", it) }
     }
 
-    // 宿主文案只在 HostState 初始化后可用；首次求值可能早于 App.onCreate，
-    // 因此不做 lazy 缓存，只在取到值时缓存，避免把 null 永久固定下来。
+    private fun installOptionHeaderHook(classLoader: ClassLoader) {
+        val optionHeaderClass = XposedHelpers.findClass(OptionHeaderClass, classLoader)
+
+        val hooked = XposedBridge.hookAllMethods(
+            optionHeaderClass,
+            "OptionHeader",
+            object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    val probe = probeCounter.getAndIncrement()
+                    if (probe < ProbeLimit) {
+                        Log.i(Tag, "OptionHeader hit argc=${param.args.size} text=${param.args.getOrNull(0)}")
+                    }
+
+                    val text = param.args.getOrNull(0) as? String ?: return
+                    val expected = backupLocalHeaderText() ?: return
+                    if (text != expected) {
+                        return
+                    }
+
+                    Log.i(Tag, "backup header matched, attaching section")
+                    insertSection()
+                }
+            },
+        )
+
+        Log.i(Tag, "OptionHeader hook installed, methods=${hooked.size}")
+    }
+
+    // 记录当前前台 Activity：备份页区块要插到它的 android.R.id.content 里。
+    private fun installActivityHook(classLoader: ClassLoader) {
+        XposedHelpers.findAndHookMethod(
+            "android.app.Activity",
+            classLoader,
+            "onResume",
+            object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val activity = param.thisObject as? Activity ?: return
+                    HostState.currentActivity = WeakReference(activity)
+                }
+            },
+        )
+        Log.i(Tag, "Activity.onResume hook installed")
+    }
+
+    private fun insertSection() {
+        val activity = HostState.currentActivity?.get()
+        if (activity == null) {
+            Log.w(Tag, "no current activity, skip")
+            return
+        }
+
+        val content = activity.findViewById<ViewGroup>(android.R.id.content)
+        if (content == null) {
+            Log.w(Tag, "content view not found, skip")
+            return
+        }
+
+        // 组合阶段不能直接改 View 树，延后到下一帧；重复命中时靠 tag 去重。
+        content.post {
+            if (content.findViewWithTag<View>(SectionTag) != null) {
+                return@post
+            }
+
+            val section = HostSectionView.build(
+                context = activity,
+                onWebDav = { toast(activity, "WebDAV 配置") },
+                onS3 = { toast(activity, "S3 配置") },
+                onSettings = { toast(activity, "同步设置") },
+            )
+            section.tag = SectionTag
+
+            val lp = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(activity, SectionTopMarginDp)
+            }
+
+            content.addView(section, lp)
+            Log.i(Tag, "section view attached")
+        }
+    }
+
+    private fun toast(activity: Activity, message: String) {
+        Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
+    }
+
+    // 宿主文案只在 HostState 初始化后可用；取到值后缓存，避免重复查资源。
     private fun backupLocalHeaderText(): String? {
         cachedBackupLocalHeader?.let { return it }
 
-        // OptionHeader 在组合阶段被调用时 Application 一定已创建；
-        // handleLoadPackage 阶段 appContext 还为空，因此回退到 ActivityThread 的当前 Application。
         val context = HostState.appContext ?: currentApplication()
         if (context == null) {
             Log.w(Tag, "header text: context unavailable")
@@ -91,34 +147,19 @@ object UiEntryHook {
         }.getOrNull()
     }
 
-    // @Composable 函数编译成 (Composer, Int) 普通方法；Hook 回调不是组合上下文，只能经反射调用。
-    private fun invokeInjectedSection(composer: Composer, changed: Int) {
-        runCatching {
-            val method = injectedSectionMethod ?: run {
-                val owner = Class.forName(
-                    InjectedBackupSectionOwner,
-                    true,
-                    InjectedBackupSectionOwnerClassLoader,
-                )
-                owner.getDeclaredMethod("InjectedBackupSection", Composer::class.java, Integer.TYPE)
-                    .apply { isAccessible = true }
-                    .also { injectedSectionMethod = it }
-            }
-
-            method.invoke(null, composer, changed)
-        }.onFailure { Log.w(Tag, "InjectedBackupSection invoke failed", it) }
+    private fun dp(activity: Activity, value: Int): Int {
+        val density = activity.resources.displayMetrics.density
+        return (value * density).toInt()
     }
 
     private const val HostPackage = "com.twofasapp"
-    private const val InjectedBackupSectionOwner = "com.twofasapp.syncxhook.hook.InjectedBackupSectionKt"
-    private const val ProbeLimit = 12
+    private const val ProbeLimit = 8
 
-    private val InjectedBackupSectionOwnerClassLoader = UiEntryHook::class.java.classLoader
+    // 放在「导入 / 导出」下方的空白区域，避免遮挡官方原有列表项。
+    private const val SectionTopMarginDp = 580
+
     private val probeCounter = AtomicInteger(0)
 
     @Volatile
     private var cachedBackupLocalHeader: String? = null
-
-    @Volatile
-    private var injectedSectionMethod: Method? = null
 }

@@ -1,5 +1,6 @@
 package com.twofasapp.syncxhook
 
+import android.app.Activity
 import android.app.Application
 import com.twofasapp.data.cloud.googledrive.GoogleDrive
 import com.twofasapp.data.services.BackupRepository
@@ -30,6 +31,10 @@ object HostState {
     // 路由版 GoogleDrive：同时写入 Google Drive 与已启用的扩展提供方。
     @Volatile
     var routedGoogleDrive: GoogleDrive? = null
+
+    // 当前前台的宿主 Activity：备份页区块要插到它的 View 树里。
+    @Volatile
+    var currentActivity: java.lang.ref.WeakReference<Activity>? = null
 
     @Volatile
     private var commandReceiver: HostCommandReceiver? = null
