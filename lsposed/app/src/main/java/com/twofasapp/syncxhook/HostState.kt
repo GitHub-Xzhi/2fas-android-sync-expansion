@@ -1,11 +1,15 @@
 package com.twofasapp.syncxhook
 
 import android.app.Application
+import com.twofasapp.data.cloud.googledrive.GoogleDrive
+import com.twofasapp.data.services.BackupRepository
 import com.twofasapp.syncxhook.config.HookConfigStore
 import com.twofasapp.syncxhook.hook.HostCommandReceiver
 import com.twofasapp.syncxhook.hook.HostReconciler
 
-// 宿主进程共享状态：由 App.onCreate Hook 初始化，数据层各 Hook 读取。
+// 宿主进程共享状态：由 App.onCreate / 仓库构造 Hook 初始化，数据层各 Hook 读取。
+// 官方 dex 里没有 org.koin.core.context.GlobalContext（R8 移除），
+// 因此一律缓存实例，不在运行时反查 Koin。
 object HostState {
     @Volatile
     var appContext: Application? = null
@@ -19,6 +23,14 @@ object HostState {
     var reconciler: HostReconciler? = null
         private set
 
+    // 官方备份仓库实例：构造后由 DataLayerHooks 缓存，状态源与命令层直接调用。
+    @Volatile
+    var backupRepository: BackupRepository? = null
+
+    // 路由版 GoogleDrive：同时写入 Google Drive 与已启用的扩展提供方。
+    @Volatile
+    var routedGoogleDrive: GoogleDrive? = null
+
     @Volatile
     private var commandReceiver: HostCommandReceiver? = null
 
@@ -27,7 +39,7 @@ object HostState {
             appContext = context
             val store = HookConfigStore(context)
             hookConfigStore = store
-            reconciler = HostReconciler(context, store)
+            reconciler = HostReconciler(store)
         }
     }
 

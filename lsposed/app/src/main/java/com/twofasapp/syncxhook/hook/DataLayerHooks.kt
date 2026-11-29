@@ -4,90 +4,112 @@ import android.app.Application
 import android.content.Context
 import android.util.Log
 import com.twofasapp.data.cloud.googledrive.GoogleDrive
+import com.twofasapp.data.services.BackupRepository
 import com.twofasapp.data.services.domain.CloudBackupStatus
 import com.twofasapp.data.services.domain.CloudSyncAccounts
 import com.twofasapp.data.services.local.BackupLocalSource
+import com.twofasapp.feature.syncx.data.CloudStoreFactory
+import com.twofasapp.feature.syncx.data.RoutedGoogleDrive
 import com.twofasapp.feature.syncx.data.SyncxConfig
+import com.twofasapp.feature.syncx.data.createSyncxHttpClient
 import com.twofasapp.syncxhook.HostState
+import com.twofasapp.syncxhook.ui.SystemTimeProvider
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
-import org.koin.core.context.GlobalContext
-import org.koin.core.qualifier.named
-import kotlin.coroutines.Continuation
 
-// 数据层 Hook 路由：把 SyncX 扩展同步装配进官方 2FAS 的 DI 与备份数据层。
-// 官方 Play 版 6.1.0 实测未混淆，所有挂载点按原类名/方法名匹配。
+// 数据层 Hook 路由：把 SyncX 扩展同步装配进官方 2FAS 的备份数据层。
+// 不使用 Koin：官方 dex 里 org.koin.dsl.ModuleDSLKt 与 org.koin.core.context.GlobalContext
+// 都被 R8 移除，运行时反查会 ClassNotFoundException；改为在仓库实例构造后替换 googleDrive 字段。
 object DataLayerHooks {
 
     private const val Tag = "SyncxHook"
 
-    private const val ModulesClass = "com.twofasapp.di.Modules"
-    private const val CloudModuleClass = "com.twofasapp.data.cloud.di.CloudModule"
     private const val BackupRepositoryImplClass = "com.twofasapp.data.services.BackupRepositoryImpl"
     private const val WipeGoogleDriveWorkClass = "com.twofasapp.data.services.remote.WipeGoogleDriveWork"
     private const val AppClass = "com.twofasapp.App"
 
     fun install(classLoader: ClassLoader) {
-        installModulesHook(classLoader)
-        installCloudModuleHook(classLoader)
         installBackupRepositoryHooks(classLoader)
         installWipeGoogleDriveWorkHook(classLoader)
         installAppOnCreateHook(classLoader)
     }
 
-    // Modules.provide()：在官方模块列表后追加 SyncX 模块。
-    private fun installModulesHook(classLoader: ClassLoader) {
-        runCatching {
-            val modulesClass = XposedHelpers.findClass(ModulesClass, classLoader)
-
-            XposedHelpers.findAndHookMethod(modulesClass, "provide", object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    @Suppress("UNCHECKED_CAST")
-                    val original = param.result as List<org.koin.core.module.Module>
-                    param.result = original + HookKoinModules.syncxModules()
-                }
-            })
-        }.onFailure { Log.w(Tag, "Modules.provide hook failed", it) }
-    }
-
-    // CloudModule.provide()：整体替换，把未限定的 GoogleDrive 绑定让给 RoutedGoogleDrive。
-    private fun installCloudModuleHook(classLoader: ClassLoader) {
-        runCatching {
-            val cloudModuleClass = XposedHelpers.findClass(CloudModuleClass, classLoader)
-
-            XposedHelpers.findAndHookMethod(cloudModuleClass, "provide", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    param.result = HookKoinModules.replacementCloudModules()
-                }
-            })
-        }.onFailure { Log.w(Tag, "CloudModule.provide hook failed", it) }
-    }
-
     private fun installBackupRepositoryHooks(classLoader: ClassLoader) {
-        runCatching {
-            val repositoryClass = XposedHelpers.findClass(BackupRepositoryImplClass, classLoader)
+        val repositoryClass = runCatching {
+            XposedHelpers.findClass(BackupRepositoryImplClass, classLoader)
+        }.onFailure { Log.w(Tag, "BackupRepositoryImpl class lookup failed", it) }
+            .getOrNull() ?: return
 
-            installSetCloudSyncActiveHook(repositoryClass)
-            installObserveCloudBackupStatusHook(repositoryClass)
-        }.onFailure { Log.w(Tag, "BackupRepositoryImpl hooks failed", it) }
+        // 各挂载点分别捕获失败，避免一个失配连带其它不生效。
+        runCatching { installRouteGoogleDriveHook(repositoryClass) }
+            .onFailure { Log.w(Tag, "route googleDrive hook failed", it) }
+
+        runCatching { installSetCloudSyncActiveHook(repositoryClass) }
+            .onFailure { Log.w(Tag, "setCloudSyncActive hook failed", it) }
+
+        runCatching { installObserveCloudBackupStatusHook(repositoryClass) }
+            .onFailure { Log.w(Tag, "observeCloudBackupStatus hook failed", it) }
+    }
+
+    // 仓库构造完成后，把 googleDrive 字段替换成 RoutedGoogleDrive：
+    // Google Drive 保持原实现作为 fallback，WebDAV/S3 由扩展配置决定。
+    private fun installRouteGoogleDriveHook(repositoryClass: Class<*>) {
+        XposedBridge.hookAllConstructors(
+            repositoryClass,
+            object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    runCatching {
+                        val store = HostState.hookConfigStore ?: return@runCatching
+                        val repository = param.thisObject as? BackupRepository ?: return@runCatching
+                        val fallback = XposedHelpers.getObjectField(param.thisObject, "googleDrive")
+                            as? GoogleDrive
+                            ?: return@runCatching
+                        val local = XposedHelpers.getObjectField(param.thisObject, "local")
+                            as? BackupLocalSource
+                            ?: return@runCatching
+
+                        val routed = RoutedGoogleDrive(
+                            configStore = store,
+                            backupLocalSource = local,
+                            storeFactory = CloudStoreFactory(
+                                httpClient = createSyncxHttpClient(),
+                                timeProvider = SystemTimeProvider(),
+                                io = Dispatchers.IO,
+                            ),
+                            timeProvider = SystemTimeProvider(),
+                            fallback = fallback,
+                        )
+
+                        XposedHelpers.setObjectField(param.thisObject, "googleDrive", routed)
+
+                        HostState.backupRepository = repository
+                        HostState.routedGoogleDrive = routed
+                        Log.i(Tag, "RoutedGoogleDrive installed")
+                    }.onFailure { Log.w(Tag, "route googleDrive failed", it) }
+                }
+            },
+        )
     }
 
     // setCloudSyncActive(String, Continuation)：
-    // 1) SyncX 启用时，把官方 UI 传入的 Google 账号重写为扩展提供方的账号标签；
-    // 2) 调用成功后清理远端备份密钥（对齐变体：提供方切换后密码需要重新确认）。
+    // SyncX 启用时把官方 UI 传入的 Google 账号重写为扩展提供方的账号标签，
+    // 调用成功后清理远端备份密钥（对齐变体：提供方切换后密码需要重新确认）。
     private fun installSetCloudSyncActiveHook(repositoryClass: Class<*>) {
-        XposedHelpers.findAndHookMethod(
+        XposedBridge.hookAllMethods(
             repositoryClass,
             "setCloudSyncActive",
-            String::class.java,
-            Continuation::class.java,
             object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
-                    val email = param.args[0] as String
+                    if (param.args.size != 2) {
+                        return
+                    }
+
+                    val email = param.args[0] as? String ?: return
                     if (CloudSyncAccounts.isSyncx(email)) {
                         return
                     }
@@ -99,6 +121,12 @@ object DataLayerHooks {
                 }
 
                 override fun afterHookedMethod(param: MethodHookParam) {
+                    if (param.args.size != 2) {
+                        return
+                    }
+
+                    HostState.backupRepository = param.thisObject as? BackupRepository
+
                     val local = XposedHelpers.getObjectField(param.thisObject, "local")
                         as? BackupLocalSource
                         ?: return
@@ -110,19 +138,27 @@ object DataLayerHooks {
     }
 
     // observeCloudBackupStatus()：SyncX 生效时把状态映射成"Google Drive 未开启"，
-    // 避免官方备份页与同步设置页把扩展同步显示成 Google Drive 账号（对齐变体 ViewModel 行为）。
+    // 避免官方备份页与同步设置页把扩展同步显示成 Google Drive 账号。
     private fun installObserveCloudBackupStatusHook(repositoryClass: Class<*>) {
-        XposedHelpers.findAndHookMethod(repositoryClass, "observeCloudBackupStatus", object : XC_MethodHook() {
-            override fun afterHookedMethod(param: MethodHookParam) {
-                @Suppress("UNCHECKED_CAST")
-                val original = param.result as Flow<CloudBackupStatus>
+        XposedBridge.hookAllMethods(
+            repositoryClass,
+            "observeCloudBackupStatus",
+            object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    if (param.args.isNotEmpty()) {
+                        return
+                    }
 
-                param.result = original.mapBackupStatus()
-            }
-        })
+                    @Suppress("UNCHECKED_CAST")
+                    val original = param.result as? Flow<CloudBackupStatus> ?: return
+
+                    param.result = original.mapBackupStatus()
+                }
+            },
+        )
     }
 
-    // WipeGoogleDriveWork 构造后：把 googleDrive$delegate 替换成限定符绑定的真实实现，
+    // WipeGoogleDriveWork 构造后：把 googleDrive$delegate 替换成路由实现，
     // 官方"删除云端备份"只删 Google Drive，扩展提供方的删除由 RoutedGoogleDrive.deleteBackupFiles 承担。
     private fun installWipeGoogleDriveWorkHook(classLoader: ClassLoader) {
         runCatching {
@@ -131,8 +167,7 @@ object DataLayerHooks {
             val hook = object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     runCatching {
-                        val koin = GlobalContext.getOrNull() ?: return
-                        val real = koin.get<GoogleDrive>(named(HookKoinModules.SyncxGoogleDriveQualifier))
+                        val real = HostState.routedGoogleDrive ?: return@runCatching
 
                         XposedHelpers.setObjectField(
                             param.thisObject,
@@ -155,7 +190,7 @@ object DataLayerHooks {
         }.onFailure { Log.w(Tag, "WipeGoogleDriveWork hook failed", it) }
     }
 
-    // App.onCreate：捕获宿主 Application；Koin 启动完成后初始化配置桥接并启动状态协调。
+    // App.onCreate：捕获宿主 Application；Koin 启动完成后初始化配置存储并启动状态协调。
     private fun installAppOnCreateHook(classLoader: ClassLoader) {
         runCatching {
             val appClass = XposedHelpers.findClass(AppClass, classLoader)

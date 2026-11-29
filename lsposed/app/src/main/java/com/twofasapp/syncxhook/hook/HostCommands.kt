@@ -1,17 +1,15 @@
 package com.twofasapp.syncxhook.hook
 
 import android.util.Log
-import com.twofasapp.data.cloud.googledrive.GoogleDrive
-import com.twofasapp.data.services.BackupRepository
 import com.twofasapp.data.services.domain.CloudSyncAccounts
 import com.twofasapp.data.services.domain.CloudSyncTrigger
 import com.twofasapp.data.services.local.BackupLocalSource
 import com.twofasapp.feature.syncx.data.SyncxProvider
 import com.twofasapp.syncxhook.HostState
-import kotlinx.coroutines.GlobalScope
+import de.robv.android.xposed.XposedHelpers
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.launch
-import org.koin.core.context.GlobalContext
 
 // 宿主进程内的命令执行：官方 App 内注入的界面直接调用，
 // 模块 App 的广播入口（HostCommandReceiver）也复用同一份逻辑。
@@ -21,6 +19,7 @@ object HostCommands {
     fun syncNow(password: String?) {
         GlobalScope.launch(Dispatchers.IO) {
             runCatching {
+                val repository = HostState.backupRepository ?: return@runCatching
                 val config = HostState.hookConfigStore?.get() ?: return@runCatching
                 val primary = config.primaryProvider() ?: return@runCatching
 
@@ -35,7 +34,7 @@ object HostCommands {
                     else -> CloudSyncTrigger.FirstConnect
                 }
 
-                GlobalContext.get().get<BackupRepository>().dispatchCloudSync(trigger, password)
+                repository.dispatchCloudSync(trigger, password)
             }.onFailure { Log.w(Tag, "syncNow failed", it) }
         }
     }
@@ -45,11 +44,14 @@ object HostCommands {
     fun wipeSyncx() {
         GlobalScope.launch(Dispatchers.IO) {
             runCatching {
-                val koin = GlobalContext.get()
-                val repository = koin.get<BackupRepository>()
-                val status = koin.get<BackupLocalSource>().getRemoteBackupStatus()
+                val repository = HostState.backupRepository ?: return@runCatching
+                val routed = HostState.routedGoogleDrive ?: return@runCatching
+                val local = XposedHelpers.getObjectField(repository, "local") as? BackupLocalSource
+                    ?: return@runCatching
 
-                koin.get<GoogleDrive>().deleteBackupFiles()
+                val status = local.getRemoteBackupStatus()
+
+                routed.deleteBackupFiles()
 
                 if (CloudSyncAccounts.isSyncx(status.account)) {
                     repository.setCloudSyncNotConfigured()

@@ -1,19 +1,20 @@
 package com.twofasapp.syncxhook.hook
 
-import com.twofasapp.data.services.BackupRepository
 import com.twofasapp.data.services.domain.CloudSyncAccounts
 import com.twofasapp.data.services.local.BackupLocalSource
 import com.twofasapp.data.services.local.model.RemoteBackupStatusEntity
+import com.twofasapp.syncxhook.HostState
 import com.twofasapp.syncxhook.ui.SyncxStatusSource
 import com.twofasapp.syncxhook.ui.SyncxStatusSnapshot
+import de.robv.android.xposed.XposedHelpers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
-import org.koin.core.context.GlobalContext
 
-// 宿主进程的状态源：直接读 Koin 中的备份状态流与同步状态流，
-// 不依赖模块 App 的中转快照，界面显示的就是官方 App 当前真实状态。
+// 宿主进程的状态源：直接读已缓存的备份仓库实例，不依赖模块 App 的中转快照，
+// 界面显示的就是官方 App 当前真实状态。
 class HostStatusSource : SyncxStatusSource {
 
     override suspend fun load(): SyncxStatusSnapshot {
@@ -23,9 +24,10 @@ class HostStatusSource : SyncxStatusSource {
     }
 
     override fun observe(): Flow<SyncxStatusSnapshot> {
-        val koin = GlobalContext.get()
-        val local = koin.get<BackupLocalSource>()
-        val repository = koin.get<BackupRepository>()
+        val repository = HostState.backupRepository ?: return emptyFlow()
+        val local = runCatching {
+            XposedHelpers.getObjectField(repository, "local") as BackupLocalSource
+        }.getOrNull() ?: return emptyFlow()
 
         return combine(
             local.observeRemoteBackupStatus(),
