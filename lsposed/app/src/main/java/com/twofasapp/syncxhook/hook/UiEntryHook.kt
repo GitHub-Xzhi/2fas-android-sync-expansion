@@ -68,10 +68,47 @@ object UiEntryHook {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val activity = param.thisObject as? Activity ?: return
                     HostState.currentActivity = WeakReference(activity)
+                    hookActivityTouch(activity)
                 }
             },
         )
         Log.i(Tag, "Activity.onResume hook installed")
+
+        // 绝大多数页面不覆盖 dispatchTouchEvent，直接挂基类即可；
+        // 少数覆盖的页面在 onResume 时再按实际类补挂。
+        runCatching {
+            XposedHelpers.findAndHookMethod(
+                "android.app.Activity",
+                classLoader,
+                "dispatchTouchEvent",
+                android.view.MotionEvent::class.java,
+                touchCallback,
+            )
+            Log.i(Tag, "Activity.dispatchTouchEvent hooked")
+        }.onFailure { Log.w(Tag, "Activity.dispatchTouchEvent hook failed", it) }
+    }
+
+    private val touchCallback = object : XC_MethodHook() {
+        override fun beforeHookedMethod(param: MethodHookParam) {
+            val activity = param.thisObject as? Activity ?: return
+            val event = param.args.getOrNull(0) as? android.view.MotionEvent ?: return
+            if (SectionTouchProxy.onTouch(activity, event)) {
+                param.result = true
+            }
+        }
+    }
+
+    // Activity 的 dispatchTouchEvent 常被子类覆盖，因此对实际运行的 Activity 类单独挂钩。
+    private fun hookActivityTouch(activity: Activity) {
+        val activityClass = activity.javaClass
+        if (!hookedActivityClasses.add(activityClass.name)) {
+            return
+        }
+
+        runCatching {
+            val hooked = XposedBridge.hookAllMethods(activityClass, "dispatchTouchEvent", touchCallback)
+            Log.i(Tag, "dispatchTouchEvent hooked on ${activityClass.name}, methods=${hooked.size}")
+        }.onFailure { Log.w(Tag, "dispatchTouchEvent hook failed on ${activityClass.name}", it) }
     }
 
     private fun insertSection() {
@@ -95,9 +132,9 @@ object UiEntryHook {
 
             val section = HostSectionView.build(
                 context = activity,
-                onWebDav = { toast(activity, "WebDAV 配置") },
-                onS3 = { toast(activity, "S3 配置") },
-                onSettings = { toast(activity, "同步设置") },
+                onWebDav = { HostConfigView.show(activity, HostConfigView.Provider.WebDav) },
+                onS3 = { HostConfigView.show(activity, HostConfigView.Provider.S3) },
+                onSettings = { HostConfigView.show(activity, HostConfigView.Provider.WebDav) },
             )
             section.tag = SectionTag
 
@@ -109,6 +146,7 @@ object UiEntryHook {
             }
 
             content.addView(section, lp)
+            SectionTouchProxy.section = section
             Log.i(Tag, "section view attached")
         }
     }
@@ -155,10 +193,11 @@ object UiEntryHook {
     private const val HostPackage = "com.twofasapp"
     private const val ProbeLimit = 8
 
-    // 放在「导入 / 导出」下方的空白区域，避免遮挡官方原有列表项。
-    private const val SectionTopMarginDp = 580
+    // 紧接在「导入 / 导出」下方，作为备份列表的自然延伸。
+    private const val SectionTopMarginDp = 548
 
     private val probeCounter = AtomicInteger(0)
+    private val hookedActivityClasses = java.util.Collections.synchronizedSet(HashSet<String>())
 
     @Volatile
     private var cachedBackupLocalHeader: String? = null
