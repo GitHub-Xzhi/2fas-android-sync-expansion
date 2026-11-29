@@ -1,5 +1,6 @@
 package com.twofasapp.syncxhook
 
+import android.util.Log
 import com.twofasapp.syncxhook.hook.DataLayerHooks
 import com.twofasapp.syncxhook.hook.UiEntryHook
 import de.robv.android.xposed.IXposedHookLoadPackage
@@ -13,11 +14,16 @@ class MainHook : IXposedHookLoadPackage {
             return
         }
 
+        Log.i(Tag, "Loading hooks into ${lpparam.packageName}")
+
         DataLayerHooks.install(lpparam.classLoader)
         UiEntryHook.install(lpparam.classLoader)
+
+        Log.i(Tag, "Hooks installed")
     }
 
     private companion object {
+        const val Tag = "SyncxHook"
         const val HostPackage = "com.twofasapp"
     }
 }
