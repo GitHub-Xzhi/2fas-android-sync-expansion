@@ -1,14 +1,19 @@
 package com.twofasapp.syncxhook.ui
 
 import android.content.Context
-import androidx.annotation.StringRes
 
-// 界面文案访问：模块 App 进程内用自身 context，
-// 宿主进程内用 createPackageContext("com.twofasapp.syncxhook") 拿到的模块 context，
-// 避免在官方进程里通过 stringResource 解析模块 R 资源 ID。
-class SyncxText(private val context: Context) {
+// 界面文案访问。
+// 模块 App 进程内直接读自身资源；官方 2FAS 进程内不能跨包读模块资源
+// （Android 11+ 包可见性会拒绝 createPackageContext），改用内置文案表。
+class SyncxText private constructor(private val resolver: (Int) -> String) {
 
-    fun get(@StringRes id: Int): String = context.getString(id)
+    companion object {
+        fun forModule(context: Context): SyncxText = SyncxText { id -> context.getString(id) }
 
-    fun get(@StringRes id: Int, vararg formatArgs: Any): String = context.getString(id, *formatArgs)
+        fun forHost(): SyncxText = SyncxText { id -> SyncxStrings.resolve(id) }
+    }
+
+    fun get(id: Int): String = resolver(id)
+
+    fun get(id: Int, vararg formatArgs: Any): String = String.format(resolver(id), *formatArgs)
 }

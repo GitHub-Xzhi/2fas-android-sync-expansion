@@ -1,6 +1,5 @@
 package com.twofasapp.syncxhook.hook
 
-import android.content.Context
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material3.MaterialTheme
@@ -11,7 +10,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.twofasapp.feature.syncx.data.SyncxProvider
@@ -43,12 +41,11 @@ object HostOverlayState {
 }
 
 // 在官方 App 进程内全屏渲染扩展同步界面。
-// 配置读写走 ContentResolver 桥接（HostState.hookConfigStore），
+// 配置读写走宿主自己的 files 目录（HostState.hookConfigStore），
 // 状态与命令直连宿主 Koin 的仓库层，不经过模块 App 跳转。
 @Composable
 fun HostSyncxOverlay(route: String, onClose: () -> Unit) {
-    val context = LocalContext.current
-    val text = remember(context) { SyncxText(moduleContext(context)) }
+    val text = remember { SyncxText.forHost() }
     val configStore = HostState.hookConfigStore ?: return
 
     Dialog(
@@ -88,10 +85,3 @@ fun HostSyncxOverlay(route: String, onClose: () -> Unit) {
         }
     }
 }
-
-// 文案资源来自模块 App 的包资源，随宿主当前语言解析。
-private fun moduleContext(context: Context): Context {
-    return context.createPackageContext(ModulePackage, 0)
-}
-
-private const val ModulePackage = "com.twofasapp.syncxhook"

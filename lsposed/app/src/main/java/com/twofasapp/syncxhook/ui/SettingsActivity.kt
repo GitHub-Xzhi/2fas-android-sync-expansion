@@ -30,7 +30,7 @@ class SettingsActivity : ComponentActivity() {
                 SyncxSettingsScreen(
                     provider = provider,
                     configStore = remember { SyncxConfigStore(applicationContext, Dispatchers.IO) },
-                    text = remember { SyncxText(applicationContext) },
+                    text = remember { SyncxText.forModule(applicationContext) },
                     onBack = { finish() },
                 )
             }

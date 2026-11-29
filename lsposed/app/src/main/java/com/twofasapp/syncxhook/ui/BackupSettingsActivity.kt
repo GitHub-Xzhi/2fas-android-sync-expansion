@@ -32,7 +32,7 @@ class BackupSettingsActivity : ComponentActivity() {
                 SyncxBackupSettingsScreen(
                     configStore = remember { SyncxConfigStore(appContext, Dispatchers.IO) },
                     statusSource = remember { SnapshotStatusSource(SyncxSnapshotRepo(appContext)) },
-                    text = remember { SyncxText(appContext) },
+                    text = remember { SyncxText.forModule(appContext) },
                     onSyncNow = { password -> sendCommand(ConfigContracts.COMMAND_SYNC_NOW, password) },
                     onWipe = { sendCommand(ConfigContracts.COMMAND_WIPE_SYNCX, null) },
                     onBack = { finish() },
