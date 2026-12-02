@@ -529,7 +529,7 @@ internal object HostConfigView {
 
             val actionBlock = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), dp(16), dp(16), 0)
+                setPadding(dp(16), dp(16), dp(16), dp(16))
             }
 
             if (active) {
