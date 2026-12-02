@@ -31,11 +31,14 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.twofasapp.common.time.TimeProvider
+import com.twofasapp.feature.syncx.data.CloudFileInfo
+import com.twofasapp.feature.syncx.data.CloudListResult
 import com.twofasapp.feature.syncx.data.CloudStoreError
 import com.twofasapp.feature.syncx.data.CloudStoreFactory
 import com.twofasapp.feature.syncx.data.CloudTestResult
 import com.twofasapp.feature.syncx.data.S3Config
 import com.twofasapp.feature.syncx.data.SyncxBackupFileName
+import com.twofasapp.feature.syncx.data.SyncxBackupFiles
 import com.twofasapp.feature.syncx.data.SyncxConfig
 import com.twofasapp.feature.syncx.data.SyncxProvider
 import com.twofasapp.feature.syncx.data.SyncxValidator
@@ -47,6 +50,9 @@ import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 // 官方 App 进程内的扩展同步界面。
@@ -85,6 +91,10 @@ internal object HostConfigView {
     ) {
         private val store = configStore(activity)
         private var config: SyncxConfig = store.refresh()
+
+        // 与 syncx 的 loading/backupInProgress/fileActionInProgress/actionInProgress 对齐：
+        // 任一命令执行期间三个按钮一起禁用，执行中的按钮显示转圈。
+        private var busy: String? = null
 
         private val page = Page(
             activity = activity,
@@ -128,20 +138,130 @@ internal object HostConfigView {
 
             page.actions(
                 active = config.isEnabled(provider),
-                onBackupNow = {
-                    HostCommands.syncNow(null)
-                    toast("已触发备份")
-                },
-                onSyncNow = {
-                    HostCommands.syncNow(null)
-                    toast("已触发同步")
-                },
-                onCloudFiles = { toast("云端文件管理暂未实现") },
-                onEnable = { setEnabled(true) },
-                onDisable = { setEnabled(false) },
+                busy = busy,
+                onBackupNow = { runBackup() },
+                onSyncNow = { runSync() },
+                onCloudFiles = { openCloudFiles() },
+                onEnable = { requestEnable() },
+                onDisable = { requestDisable() },
             )
 
             page.textBlock("凭据仅在本机加密保存；备份数据会在离开设备前由 2FAS 加密。")
+        }
+
+        // 三个按钮的 busy/enabled 与 syncx 的 BackupActionsBlock / ActionsBlock 一致：
+        // 命令执行期间三个按钮一起禁用，执行中的按钮显示 24dp 转圈。
+        private fun runBackup() {
+            if (busy != null) return
+            busy = "backup"
+            render()
+
+            HostCommands.backupNow(provider) { result ->
+                busy = null
+                render()
+                if (result.success) {
+                    infoDialog(
+                        title = "备份完成",
+                        body = "${result.fileName.orEmpty()} 已上传到云端。",
+                    )
+                } else {
+                    infoDialog(
+                        title = "备份失败",
+                        body = "原因：${result.message.orEmpty()}",
+                    )
+                }
+            }
+        }
+
+        private fun runSync() {
+            if (busy != null) return
+            busy = "sync"
+            render()
+
+            HostCommands.syncNow(provider) { result ->
+                busy = null
+                render()
+                if (!result.success) {
+                    infoDialog(title = "同步失败", body = "原因：${result.message.orEmpty()}")
+                }
+            }
+        }
+
+        private fun requestEnable() {
+            if (busy != null) return
+            val account = config.accountLabel(provider)
+            ConfirmDialog(
+                activity = activity,
+                title = "启用云端同步？",
+                body = "本地令牌将与 $account 中的备份合并，并继续使用 2FAS 现有的备份密码和加密方式。",
+                confirm = "确认",
+                onConfirm = { runEnable() },
+            ).show()
+        }
+
+        private fun runEnable() {
+            if (busy != null) return
+            busy = "enable"
+            render()
+
+            HostCommands.enableSync(provider) { result ->
+                busy = null
+                config = store.refresh()
+                render()
+                if (!result.success) {
+                    infoDialog(title = "启用同步失败", body = "原因：${result.message.orEmpty()}")
+                }
+            }
+        }
+
+        private fun requestDisable() {
+            if (busy != null) return
+            ConfirmDialog(
+                activity = activity,
+                title = "停用云端同步？",
+                body = "远程备份文件会保留，但将停止自动同步。",
+                confirm = "确认",
+                onConfirm = { runDisable() },
+            ).show()
+        }
+
+        private fun runDisable() {
+            if (busy != null) return
+            busy = "disable"
+            render()
+
+            HostCommands.disableSync(provider) { result ->
+                busy = null
+                config = store.refresh()
+                render()
+                if (!result.success) {
+                    infoDialog(title = "停用同步失败", body = "原因：${result.message.orEmpty()}")
+                }
+            }
+        }
+
+        private fun openCloudFiles() {
+            if (busy != null) return
+            CloudFilesDialog(
+                activity = activity,
+                provider = provider,
+                onChanged = {
+                    config = store.refresh()
+                    render()
+                },
+            ).show()
+        }
+
+        private fun infoDialog(title: String, body: String) {
+            if (activity.isFinishing) return
+            ConfirmDialog(
+                activity = activity,
+                title = title,
+                body = body,
+                confirm = "确定",
+                cancel = null,
+                onConfirm = {},
+            ).show()
         }
 
         private fun setEnabled(enabled: Boolean) {
@@ -200,16 +320,44 @@ internal object HostConfigView {
 
     private class SettingsPage(private val activity: Activity) {
         private val store = configStore(activity)
-        private val config: SyncxConfig = store.refresh()
+        private var config: SyncxConfig = store.refresh()
         private val page = Page(activity, title = "同步设置")
+        private var encrypted = false
+        private var hasPassword = false
 
         fun show() {
-            page.entry(
-                icon = SyncxDrawables.Kind.LockOpen,
-                title = "删除密码",
-                subtitle = "删除备份文件的密码。",
-                onClick = { Toast.makeText(activity, "暂未实现", Toast.LENGTH_SHORT).show() },
-            )
+            page.attach()
+            refreshCredential()
+        }
+
+        // SyncxBackupSettingsScreen：encrypted 或本机已有密码时显示「删除密码」，否则显示「设置密码」。
+        private fun refreshCredential() {
+            val provider = config.primaryProvider() ?: SyncxProvider.WEBDAV
+            HostCommands.backupCredentialState(provider) { isEncrypted, passwordSet, _ ->
+                encrypted = isEncrypted
+                hasPassword = passwordSet
+                render()
+            }
+        }
+
+        private fun render() {
+            page.reset()
+
+            if (encrypted || hasPassword) {
+                page.entry(
+                    icon = SyncxDrawables.Kind.LockOpen,
+                    title = "删除密码",
+                    subtitle = "删除备份文件的密码。",
+                    onClick = { requestRemovePassword() },
+                )
+            } else {
+                page.entry(
+                    icon = SyncxDrawables.Kind.Lock,
+                    title = "设置密码",
+                    subtitle = "使用自定义密码保护备份文件。",
+                    onClick = { requestSetPassword() },
+                )
+            }
 
             page.header(text = "信息", first = true)
             page.table(
@@ -218,8 +366,48 @@ internal object HostConfigView {
                     Triple("S3", config.s3Enabled, config.s3LastSyncMillis),
                 ),
             )
+        }
 
-            page.attach()
+        private fun requestSetPassword() {
+            lateinit var dialog: PasswordPromptDialog
+            dialog = PasswordPromptDialog(
+                activity = activity,
+                title = "设置密码",
+                body = "使用自定义密码保护备份文件。",
+                confirmRequired = true,
+                positive = "保存",
+            ) { password ->
+                HostCommands.setBackupPassword(password) { result ->
+                    if (result.success) {
+                        dialog.dismiss()
+                        refreshCredential()
+                    } else {
+                        dialog.showError("原因：${result.message.orEmpty()}")
+                    }
+                }
+            }
+            dialog.show()
+        }
+
+        private fun requestRemovePassword() {
+            lateinit var dialog: PasswordPromptDialog
+            dialog = PasswordPromptDialog(
+                activity = activity,
+                title = "删除密码",
+                body = "删除备份文件的密码。",
+                confirmRequired = false,
+                positive = "继续",
+            ) { password ->
+                HostCommands.removeBackupPassword(password) { result ->
+                    if (result.success) {
+                        dialog.dismiss()
+                        refreshCredential()
+                    } else {
+                        dialog.showError(result.message ?: "删除密码失败")
+                    }
+                }
+            }
+            dialog.show()
         }
     }
 
@@ -755,6 +943,688 @@ internal object HostConfigView {
         }
     }
 
+    // ---------- 通用确认弹窗（BaseDialog：24dp 圆角、20sp/600 标题、15sp 正文、右下 Text 按钮） ----------
+
+    private class ConfirmDialog(
+        private val activity: Activity,
+        private val title: String,
+        private val body: String,
+        private val confirm: String,
+        private val cancel: String? = "取消",
+        private val onConfirm: () -> Unit,
+    ) {
+        private val dialog = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+
+        fun show() {
+            val root = FrameLayout(activity).apply {
+                setBackgroundColor(Color.TRANSPARENT)
+                setOnClickListener { dismiss() }
+            }
+
+            val card = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(24).toFloat()
+                    setColor(SurfaceContainerLow)
+                }
+                elevation = dp(8).toFloat()
+                isClickable = true
+                setPadding(0, dp(24), 0, dp(4))
+            }
+
+            card.addView(
+                TextView(activity).apply {
+                    text = title
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                    setTextColor(OnSurface)
+                    typeface = SemiBold
+                    includeFontPadding = false
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(24), 0, dp(24), dp(16))
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)),
+            )
+
+            card.addView(
+                TextView(activity).apply {
+                    text = body
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    setTextColor(OnSurfaceVariant)
+                    includeFontPadding = false
+                    setLineSpacing(dp(4).toFloat(), 1f)
+                    setPadding(dp(24), 0, dp(24), dp(16))
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+
+            val actions = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL or Gravity.END
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+            }
+
+            if (cancel != null) {
+                actions.addView(
+                    DialogTextButton(activity, cancel) { dismiss() },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)),
+                )
+                actions.addView(View(activity), LinearLayout.LayoutParams(dp(8), dp(1)))
+            }
+
+            actions.addView(
+                DialogTextButton(activity, confirm) {
+                    dismiss()
+                    onConfirm()
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)),
+            )
+
+            card.addView(actions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)))
+
+            val metrics = activity.resources.displayMetrics
+            val cardWidth = if (metrics.widthPixels < dp(600)) dp(320) else minOf(dp(560), metrics.widthPixels - dp(48))
+            root.addView(card, FrameLayout.LayoutParams(cardWidth, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+
+            dialog.setContentView(root)
+            dialog.setCanceledOnTouchOutside(false)
+            dialog.window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                setDimAmount(0.32f)
+                setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            }
+            dialog.show()
+        }
+
+        fun dismiss() {
+            runCatching { dialog.dismiss() }
+        }
+
+        private fun dp(value: Int): Int = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            activity.resources.displayMetrics,
+        ).toInt()
+    }
+
+    // ---------- 云端文件管理（SyncxSettingsScreen.kt 的 CloudFilesDialog / CloudFileRow） ----------
+
+    private class CloudFilesDialog(
+        private val activity: Activity,
+        private val provider: SyncxProvider,
+        private val onChanged: () -> Unit,
+    ) {
+        private val dialog = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        private val rows = LinearLayout(activity)
+        private val state = TextView(activity)
+        private val refresh = FrameLayout(activity)
+        private var listScroll: ScrollView? = null
+        private var loading = false
+        private var actionInProgress = false
+
+        fun show() {
+            build()
+            dialog.show()
+            load()
+        }
+
+        private fun build() {
+            val root = FrameLayout(activity).apply {
+                setBackgroundColor(Color.TRANSPARENT)
+                setOnClickListener { dismiss() }
+            }
+
+            val card = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(24).toFloat()
+                    setColor(SurfaceContainerLow)
+                }
+                elevation = dp(8).toFloat()
+                isClickable = true
+                setPadding(0, dp(24), 0, dp(4))
+            }
+
+            card.addView(
+                TextView(activity).apply {
+                    text = "云端文件管理"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                    setTextColor(OnSurface)
+                    typeface = SemiBold
+                    includeFontPadding = false
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(24), 0, dp(24), dp(16))
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)),
+            )
+
+            val content = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), 0, dp(16), 0)
+            }
+
+            val header = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+
+            header.addView(
+                TextView(activity).apply {
+                    text = "时间戳快照可以删除，当前同步文件受保护。"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setTextColor(OnSurfaceVariant)
+                    includeFontPadding = false
+                    setLineSpacing((dp(16) - dp(13)).toFloat(), 1f)
+                },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+            )
+
+            refresh.apply {
+                isClickable = true
+                setBackgroundResource(selectableItemBackgroundBorderless())
+                addView(
+                    ImageView(activity).apply {
+                        setImageDrawable(
+                            BitmapDrawable(
+                                resources,
+                                SyncxDrawables.create(SyncxDrawables.Kind.Refresh, OnSurfaceVariant, dp(24)),
+                            ),
+                        )
+                        scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    },
+                    FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER),
+                )
+                setOnClickListener { if (!loading && !actionInProgress) load() }
+            }
+            header.addView(refresh, LinearLayout.LayoutParams(dp(48), dp(48)))
+            content.addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+            state.apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextColor(OnSurfaceVariant)
+                includeFontPadding = false
+                setPadding(0, dp(12), 0, 0)
+                visibility = View.GONE
+            }
+            content.addView(state, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+            rows.orientation = LinearLayout.VERTICAL
+            rows.setPadding(0, dp(8), 0, 0)
+            val scroll = MaxHeightScrollView(activity, dp(360)).apply {
+                isFillViewport = false
+                overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+                addView(rows, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+            listScroll = scroll
+            content.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+            card.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            card.addView(View(activity), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(12)))
+
+            val actions = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL or Gravity.END
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+            }
+            actions.addView(
+                DialogTextButton(activity, "确定") { dismiss() },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)),
+            )
+            card.addView(actions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)))
+
+            val metrics = activity.resources.displayMetrics
+            val cardWidth = if (metrics.widthPixels < dp(600)) dp(320) else minOf(dp(560), metrics.widthPixels - dp(48))
+            root.addView(card, FrameLayout.LayoutParams(cardWidth, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+
+            dialog.setContentView(root)
+            dialog.setCanceledOnTouchOutside(false)
+            dialog.window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                setDimAmount(0.32f)
+                setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            }
+        }
+
+        private fun load() {
+            loading = true
+            actionInProgress = false
+            state.visibility = View.VISIBLE
+            state.setTextColor(OnSurfaceVariant)
+            state.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            state.text = "加载中…"
+            listScroll?.visibility = View.GONE
+            refreshUi()
+
+            HostCommands.listCloudFiles(provider) { result ->
+                loading = false
+                render(result)
+                refreshUi()
+            }
+        }
+
+        private fun refreshUi() {
+            val enabled = !loading && !actionInProgress
+            refresh.alpha = if (enabled) 1f else 0.38f
+            refresh.isClickable = enabled
+        }
+
+        private fun render(result: CloudListResult) {
+            rows.removeAllViews()
+
+            when (result) {
+                is CloudListResult.Failure -> {
+                    listScroll?.visibility = View.GONE
+                    state.visibility = View.VISIBLE
+                    state.setTextColor(ErrorColor)
+                    state.text = "原因：${describeCloudError(result.error)}"
+                    result.detail?.takeIf { it.isNotBlank() }?.let {
+                        state.append("\n$it")
+                    }
+                    state.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                }
+
+                is CloudListResult.Success -> {
+                    if (result.files.isEmpty()) {
+                        listScroll?.visibility = View.GONE
+                        state.visibility = View.VISIBLE
+                        state.setTextColor(OnSurfaceVariant)
+                        state.text = "未找到备份文件。"
+                        state.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                        return
+                    }
+
+                    state.visibility = View.GONE
+                    listScroll?.visibility = View.VISIBLE
+                    result.files.forEachIndexed { index, file ->
+                        if (index > 0) {
+                            rows.addView(
+                                View(activity).apply { setBackgroundColor(OutlineVariant) },
+                                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)),
+                            )
+                        }
+                        rows.addView(fileRow(file), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                    }
+                }
+            }
+        }
+
+        // CloudFileRow：整行可点恢复；当前同步文件不提供删除入口；日期 11sp 左、大小 11sp 右。
+        private fun fileRow(file: CloudFileInfo): View {
+            val active = SyncxBackupFiles.isActive(file.name)
+            val enabled = !loading && !actionInProgress
+
+            val container = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(12), 0, dp(12))
+                isClickable = enabled
+                setBackgroundResource(selectableItemBackground())
+                setOnClickListener { if (enabled) requestRestore(file.name) }
+            }
+
+            val info = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            info.addView(
+                TextView(activity).apply {
+                    text = file.name
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setTextColor(OnSurface)
+                    includeFontPadding = false
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+            if (active) {
+                info.addView(
+                    TextView(activity).apply {
+                        text = "当前同步文件"
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                        setTextColor(Primary)
+                        includeFontPadding = false
+                        setPadding(0, dp(2), 0, 0)
+                    },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+                )
+            }
+
+            val date = file.lastModifiedMillis?.let { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(it)) }
+            val size = file.sizeBytes?.let { formatFileSize(it) }
+            if (date != null || size != null) {
+                val meta = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(2), 0, 0)
+                }
+                meta.addView(
+                    TextView(activity).apply {
+                        text = date.orEmpty()
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                        setTextColor(OnSurfaceVariant)
+                        includeFontPadding = false
+                    },
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                )
+                meta.addView(
+                    TextView(activity).apply {
+                        text = size.orEmpty()
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                        setTextColor(OnSurfaceVariant)
+                        includeFontPadding = false
+                        gravity = Gravity.END
+                    },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+                )
+                info.addView(meta, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+
+            container.addView(info, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+            if (!active) {
+                val delete = FrameLayout(activity).apply {
+                    isClickable = enabled
+                    setBackgroundResource(selectableItemBackgroundBorderless())
+                    alpha = if (enabled) 1f else 0.38f
+                    addView(
+                        ImageView(activity).apply {
+                            setImageDrawable(
+                                BitmapDrawable(
+                                    resources,
+                                    SyncxDrawables.create(SyncxDrawables.Kind.Delete, ErrorColor, dp(24)),
+                                ),
+                            )
+                            scaleType = ImageView.ScaleType.CENTER_INSIDE
+                        },
+                        FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER),
+                    )
+                    setOnClickListener { if (enabled) requestDelete(file.name) }
+                }
+                container.addView(delete, LinearLayout.LayoutParams(dp(48), dp(48)))
+            }
+
+            return container
+        }
+
+        private fun requestDelete(fileName: String) {
+            ConfirmDialog(
+                activity = activity,
+                title = "删除备份文件？",
+                body = "确定从云端删除 $fileName？此操作无法撤销。",
+                confirm = "删除",
+                onConfirm = { performDelete(fileName) },
+            ).show()
+        }
+
+        private fun performDelete(fileName: String) {
+            actionInProgress = true
+            refreshUi()
+
+            HostCommands.deleteCloudFile(provider, fileName) { result ->
+                actionInProgress = false
+                dismiss()
+                if (result.success) {
+                    onChanged()
+                    ConfirmDialog(
+                        activity = activity,
+                        title = "文件已删除",
+                        body = "$fileName 已从云端删除。",
+                        confirm = "确定",
+                        cancel = null,
+                        onConfirm = {},
+                    ).show()
+                } else {
+                    ConfirmDialog(
+                        activity = activity,
+                        title = "删除失败",
+                        body = "原因：${result.message.orEmpty()}",
+                        confirm = "确定",
+                        cancel = null,
+                        onConfirm = {},
+                    ).show()
+                }
+            }
+        }
+
+        private fun requestRestore(fileName: String) {
+            ConfirmDialog(
+                activity = activity,
+                title = "恢复备份？",
+                body = "将用 $fileName 的内容完全覆盖本地令牌。本地中不在此备份内的令牌会被永久删除。",
+                confirm = "恢复",
+                onConfirm = { performRestore(fileName) },
+            ).show()
+        }
+
+        private fun performRestore(fileName: String) {
+            actionInProgress = true
+            refreshUi()
+
+            HostCommands.restoreCloudFile(provider, fileName) { result ->
+                actionInProgress = false
+                dismiss()
+                if (result.success) {
+                    onChanged()
+                    ConfirmDialog(
+                        activity = activity,
+                        title = "恢复完成",
+                        body = "本地令牌已替换为 $fileName 的内容。",
+                        confirm = "确定",
+                        cancel = null,
+                        onConfirm = {},
+                    ).show()
+                } else {
+                    ConfirmDialog(
+                        activity = activity,
+                        title = "恢复失败",
+                        body = "原因：${result.message.orEmpty()}",
+                        confirm = "确定",
+                        cancel = null,
+                        onConfirm = {},
+                    ).show()
+                }
+            }
+        }
+
+        fun dismiss() {
+            runCatching { dialog.dismiss() }
+        }
+
+        private fun selectableItemBackground(): Int {
+            val value = TypedValue()
+            activity.theme.resolveAttribute(android.R.attr.selectableItemBackground, value, true)
+            return value.resourceId
+        }
+
+        private fun selectableItemBackgroundBorderless(): Int {
+            val value = TypedValue()
+            activity.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, value, true)
+            return value.resourceId
+        }
+
+        private fun dp(value: Int): Int = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            activity.resources.displayMetrics,
+        ).toInt()
+    }
+
+    // LazyColumn(heightIn max = 360dp) 的原生等价：列表自身滚动，标题与说明固定。
+    private class MaxHeightScrollView(context: android.content.Context, private val maxHeight: Int) : ScrollView(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val spec = MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST)
+            super.onMeasure(widthMeasureSpec, spec)
+        }
+    }
+
+    // ---------- 密码弹窗（BaseDialog + PasswordDialog：标题/正文 + 1~2 个密码框 + 保存/取消） ----------
+
+    private class PasswordPromptDialog(
+        private val activity: Activity,
+        private val title: String,
+        private val body: String,
+        private val confirmRequired: Boolean,
+        private val positive: String,
+        private val onPositive: (String) -> Unit,
+    ) {
+        private val dialog = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        private val password = OutlinedField(activity, "密码", "", null, secret = true)
+        private val confirm = OutlinedField(activity, "重复密码", "", null, secret = true)
+        private val error = TextView(activity)
+        private var positiveButton: DialogTextButton? = null
+
+        fun show() {
+            val root = FrameLayout(activity).apply {
+                setBackgroundColor(Color.TRANSPARENT)
+                setOnClickListener { dismiss() }
+            }
+
+            val card = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(24).toFloat()
+                    setColor(SurfaceContainerLow)
+                }
+                elevation = dp(8).toFloat()
+                isClickable = true
+                setPadding(0, dp(24), 0, dp(4))
+            }
+
+            card.addView(
+                TextView(activity).apply {
+                    text = title
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                    setTextColor(OnSurface)
+                    typeface = SemiBold
+                    includeFontPadding = false
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(24), 0, dp(24), dp(16))
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)),
+            )
+
+            card.addView(
+                TextView(activity).apply {
+                    text = body
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    setTextColor(OnSurfaceVariant)
+                    includeFontPadding = false
+                    setLineSpacing(dp(4).toFloat(), 1f)
+                    setPadding(dp(24), 0, dp(24), dp(16))
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+
+            val content = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(24), dp(10), dp(24), 0)
+            }
+
+            content.addView(password, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64)))
+            if (confirmRequired) {
+                content.addView(View(activity), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(16)))
+                content.addView(confirm, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64)))
+            }
+
+            error.apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(ErrorColor)
+                includeFontPadding = false
+                visibility = View.GONE
+                setPadding(0, dp(4), 0, 0)
+            }
+            content.addView(error, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+            card.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            card.addView(View(activity), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(12)))
+
+            val actions = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL or Gravity.END
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+            }
+            actions.addView(
+                DialogTextButton(activity, "取消") { dismiss() },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)),
+            )
+            actions.addView(View(activity), LinearLayout.LayoutParams(dp(8), dp(1)))
+            positiveButton = DialogTextButton(activity, positive) {
+                onPositive(password.edit.text.toString().trim())
+            }.apply { setEnabledState(canSubmit()) }
+            actions.addView(positiveButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)))
+            card.addView(actions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)))
+
+            val metrics = activity.resources.displayMetrics
+            val cardWidth = if (metrics.widthPixels < dp(600)) dp(320) else minOf(dp(560), metrics.widthPixels - dp(48))
+            root.addView(card, FrameLayout.LayoutParams(cardWidth, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+
+            dialog.setContentView(root)
+            dialog.setCanceledOnTouchOutside(false)
+            dialog.window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                setDimAmount(0.32f)
+                setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            }
+            dialog.show()
+            watch(password)
+            watch(confirm)
+            password.edit.requestFocus()
+        }
+
+        fun showError(message: String) {
+            error.text = message
+            error.visibility = View.VISIBLE
+        }
+
+        fun dismiss() {
+            runCatching { dialog.dismiss() }
+        }
+
+        private fun canSubmit(): Boolean {
+            val value = password.edit.text.toString().trim()
+            if (value.length < 3) return false
+            return !confirmRequired || value == confirm.edit.text.toString().trim()
+        }
+
+        private fun watch(field: OutlinedField) {
+            field.edit.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: Editable?) {
+                    positiveButton?.setEnabledState(canSubmit())
+                }
+            })
+        }
+
+        private fun dp(value: Int): Int = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            activity.resources.displayMetrics,
+        ).toInt()
+    }
+
+    private fun describeCloudError(error: CloudStoreError): String = when (error) {
+        CloudStoreError.AuthFailure -> "身份验证失败，请检查凭据。"
+        CloudStoreError.NotFound -> "未找到远程路径或存储桶。"
+        CloudStoreError.NetworkUnavailable -> "网络不可用，请检查端点和网络连接。"
+        CloudStoreError.HttpApiFailure -> "服务器返回错误。"
+        CloudStoreError.Configuration -> "配置不完整或无效。"
+        CloudStoreError.Unknown -> "未知错误。"
+    }
+
+    private fun formatFileSize(bytes: Long): String {
+        if (bytes < 1024) {
+            return "$bytes B"
+        }
+        val units = arrayOf("KB", "MB", "GB", "TB")
+        var value = bytes.toDouble()
+        var unitIndex = -1
+        while (value >= 1024 && unitIndex < units.lastIndex) {
+            value /= 1024
+            unitIndex++
+        }
+        return String.format(Locale.getDefault(), "%.1f %s", value, units[unitIndex])
+    }
+
     // OutlinedTextField 的原生实现：组件高 64dp（上方 8dp 给浮动标签、边框盒 56dp）、
     // 8dp 圆角、1dp outlineVariant 边框（聚焦转 primary），标签 12sp/16 用 surfaceContainerLow 遮出边框缺口，
     // 输入文字 16sp/24；字段之间 12dp 间距，可见空隙即 8dp + 12dp = 20dp。
@@ -778,8 +1648,8 @@ internal object HostConfigView {
 
             box.apply {
                 background = StateListDrawable().apply {
-                    addState(intArrayOf(android.R.attr.state_focused), border(Primary))
-                    addState(intArrayOf(), border(OutlineVariant))
+                    addState(intArrayOf(android.R.attr.state_focused), border(Primary, 2))
+                    addState(intArrayOf(), border(OutlineVariant, 1))
                 }
                 setAddStatesFromChildren(true)
             }
@@ -821,7 +1691,8 @@ internal object HostConfigView {
                 )
             }
 
-            // M3 OutlinedTextField：64dp 组件里上方 8dp 留给浮动标签，边框盒 56dp。
+            // M3 OutlinedTextField：字段总高 64dp，下方 56dp 为边框盒，上方 8dp 容纳浮起标签。
+            minimumHeight = dp(64)
             addView(box, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56), Gravity.BOTTOM))
 
             labelView.apply {
@@ -829,8 +1700,9 @@ internal object HostConfigView {
                 setTextColor(OnSurfaceVariant)
                 includeFontPadding = false
                 maxLines = 1
+                gravity = Gravity.CENTER_VERTICAL
             }
-            addView(labelView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(labelView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(16)))
 
             edit.onFocusChangeListener = OnFocusChangeListener { _, _ -> syncFloatState() }
             edit.addTextChangedListener(object : TextWatcher {
@@ -866,6 +1738,7 @@ internal object HostConfigView {
 
         // 标签浮起：聚焦或已有内容时为 12sp、坐在边框上；否则 16sp 作为框内提示。
         private fun syncFloatState() {
+            labelView.setTextColor(if (edit.hasFocus()) Primary else OnSurfaceVariant)
             val floated = edit.hasFocus() || edit.text.isNotEmpty()
             if (floated == floatedState) {
                 edit.hint = if (floated && edit.text.isEmpty()) placeholder else null
@@ -877,25 +1750,22 @@ internal object HostConfigView {
             labelView.setPadding(if (floated) dp(4) else 0, 0, if (floated) dp(4) else 0, 0)
             labelView.setBackgroundColor(if (floated) SurfaceContainerLow else Color.TRANSPARENT)
 
-            val params = LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            if (floated) {
-                params.gravity = Gravity.TOP or Gravity.START
-                params.leftMargin = dp(12)
-                params.topMargin = 0
-            } else {
-                params.gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                params.leftMargin = dp(16)
-                params.topMargin = dp(8)
-            }
+            // 收起的标签是 16sp（行高约 21dp），必须给足高度，否则字形顶部会被裁剪。
+            val labelHeight = dp(if (floated) 16 else 22)
+            val params = LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, labelHeight)
+            params.gravity = Gravity.TOP or Gravity.START
+            params.leftMargin = dp(if (floated) 12 else 16)
+            // 浮起时标签中心压在边框（距字段顶 8dp）；收起时中心对齐边框盒中心（8dp + 28dp）。
+            params.topMargin = if (floated) 0 else dp(25)
             labelView.layoutParams = params
             edit.hint = if (floated && edit.text.isEmpty()) placeholder else null
         }
 
-        private fun border(color: Int): GradientDrawable = GradientDrawable().apply {
+        private fun border(color: Int, width: Int): GradientDrawable = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(8).toFloat()
             setColor(Color.TRANSPARENT)
-            setStroke(dp(1), color)
+            setStroke(dp(width), color)
         }
 
         private fun dp(value: Int): Int = TypedValue.applyDimension(
@@ -977,6 +1847,82 @@ internal object HostConfigView {
             activity.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, value, true)
             return value.resourceId
         }
+    }
+
+    // androidx material3 Button 的原生实现（46dp 胶囊）：
+    // Outlined：1dp outline、透明底、14sp/500 onBackground；Filled：primary 底、白字。
+    // loading 时文案换成 24dp CircularProgressIndicator，busy 期间按钮 disabled。
+    private class PillButton(
+        private val activity: Activity,
+        private val text: String,
+        private val filled: Boolean,
+        loading: Boolean,
+        enabled: Boolean,
+        private val onClick: () -> Unit,
+    ) : FrameLayout(activity) {
+
+        private val label = TextView(activity)
+        private val progress = ProgressBar(activity, null, android.R.attr.progressBarStyleSmall)
+        private var loadingState = loading
+        private var enabledState = enabled
+
+        init {
+            isClickable = true
+            background = backgroundFor(enabled)
+
+            label.text = text
+            label.apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Medium
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                letterSpacing = 0.0179f
+                setTextColor(contentColor(enabled))
+            }
+            addView(label, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+
+            progress.apply {
+                isIndeterminate = true
+                visibility = if (loadingState) View.VISIBLE else View.GONE
+                indeterminateTintList = ColorStateList.valueOf(contentColor(enabled))
+            }
+            addView(progress, LayoutParams(dp(24), dp(24), Gravity.CENTER))
+
+            label.visibility = if (loadingState) View.INVISIBLE else View.VISIBLE
+            alpha = if (enabledState) 1f else 1f
+
+            setOnClickListener {
+                if (enabledState && !loadingState) {
+                    onClick.invoke()
+                }
+            }
+        }
+
+        private fun contentColor(enabled: Boolean): Int = when {
+            !enabled -> DisabledContent
+            filled -> Color.WHITE
+            else -> OnSurface
+        }
+
+        private fun backgroundFor(enabled: Boolean): GradientDrawable {
+            val shape = GradientDrawable().apply {
+                this.shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(23).toFloat()
+            }
+            if (filled) {
+                shape.setColor(if (enabled) Primary else Color.argb(31, 27, 27, 27))
+            } else {
+                shape.setColor(Color.TRANSPARENT)
+                shape.setStroke(dp(1), if (enabled) Outline else Color.argb(31, 27, 27, 27))
+            }
+            return shape
+        }
+
+        private fun dp(value: Int): Int = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            resources.displayMetrics,
+        ).toInt()
     }
 
     // androidx material3 Switch 的原生实现：52dp x 32dp 轨道、28dp 滑块，
@@ -1264,15 +2210,20 @@ internal object HostConfigView {
             content.addView(column, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
 
-        // 按钮区：两个 46dp 胶囊描边按钮 + 云端文件管理 + 启用/停用。
+        // 按钮区：与 syncx 的 BackupActionsBlock / ActionsBlock 一致。
+        // 未激活：整宽「立即备份」+ 8dp + 整宽「云端文件管理」；激活时两个 weight=1 按钮。
+        // 启用/停用单独一块，padding horizontal 16 / vertical 16。
         fun actions(
             active: Boolean,
+            busy: String?,
             onBackupNow: () -> Unit,
             onSyncNow: () -> Unit,
             onCloudFiles: () -> Unit,
             onEnable: () -> Unit,
             onDisable: () -> Unit,
         ) {
+            val enabled = busy == null
+
             val block = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(16), dp(8), dp(16), 0)
@@ -1284,7 +2235,14 @@ internal object HostConfigView {
                     gravity = Gravity.CENTER_VERTICAL
                 }
                 row.addView(
-                    outlinedButton("立即备份", onBackupNow),
+                    PillButton(
+                        activity = activity,
+                        text = "立即备份",
+                        filled = false,
+                        loading = busy == "backup",
+                        enabled = enabled,
+                        onClick = onBackupNow,
+                    ),
                     LinearLayout.LayoutParams(0, dp(46), 1f),
                 )
                 row.addView(
@@ -1292,22 +2250,42 @@ internal object HostConfigView {
                     LinearLayout.LayoutParams(dp(8), dp(1)),
                 )
                 row.addView(
-                    outlinedButton("立即同步", onSyncNow),
+                    PillButton(
+                        activity = activity,
+                        text = "立即同步",
+                        filled = false,
+                        loading = busy == "sync",
+                        enabled = enabled,
+                        onClick = onSyncNow,
+                    ),
                     LinearLayout.LayoutParams(0, dp(46), 1f),
                 )
                 block.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             } else {
                 block.addView(
-                    outlinedButton("立即备份", onBackupNow),
+                    PillButton(
+                        activity = activity,
+                        text = "立即备份",
+                        filled = false,
+                        loading = busy == "backup",
+                        enabled = enabled,
+                        onClick = onBackupNow,
+                    ),
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)),
                 )
             }
 
             block.addView(
-                outlinedButton("云端文件管理", onCloudFiles).apply {
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)).apply {
-                        topMargin = dp(8)
-                    }
+                PillButton(
+                    activity = activity,
+                    text = "云端文件管理",
+                    filled = false,
+                    loading = false,
+                    enabled = enabled,
+                    onClick = onCloudFiles,
+                ),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)).apply {
+                    topMargin = dp(8)
                 },
             )
             content.addView(block, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -1325,15 +2303,24 @@ internal object HostConfigView {
                         setTextColor(Primary)
                         typeface = Medium
                         gravity = Gravity.CENTER
-                        isClickable = true
+                        isClickable = enabled
+                        isEnabled = enabled
+                        alpha = if (enabled) 1f else 0.38f
                         setBackgroundResource(selectableItemBackground())
-                        setOnClickListener { onDisable() }
+                        setOnClickListener { if (enabled) onDisable() }
                     },
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)),
                 )
             } else {
                 actionBlock.addView(
-                    filledButton("启用同步", onEnable),
+                    PillButton(
+                        activity = activity,
+                        text = "启用同步",
+                        filled = true,
+                        loading = busy == "enable",
+                        enabled = enabled,
+                        onClick = onEnable,
+                    ),
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)),
                 )
             }
