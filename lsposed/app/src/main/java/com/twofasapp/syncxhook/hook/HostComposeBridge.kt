@@ -123,7 +123,7 @@ internal object HostComposeBridge {
                 subtitle = null,
                 icon = icon(settingsGetter, composer),
                 composer = composer,
-                onClick = { HostConfigView.showFor(HostConfigView.Provider.WebDav) },
+                onClick = { HostConfigView.showFor(HostConfigView.Provider.Settings) },
             )
 
             true
