@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- 纯 LSPosed 模块：没有 Activity 入口，界面全部渲染在官方 2FAS 进程内。 -->
     <application
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
         android:theme="@style/Theme.SyncxHook">
 
-        <!-- LSPosed 模块元数据：作用域锁定官方 2FAS。 -->
         <meta-data
             android:name="xposedmodule"
             android:value="true" />
@@ -20,29 +20,6 @@
         <meta-data
             android:name="xposedscope"
             android:resource="@array/xposed_scope" />
-
-        <activity
-            android:name=".ui.MainActivity"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-
-        <!-- 由官方 2FAS 进程内注入入口打开：必须 exported 才能跨应用启动。 -->
-        <activity
-            android:name=".ui.SettingsActivity"
-            android:exported="true" />
-        <activity
-            android:name=".ui.BackupSettingsActivity"
-            android:exported="true" />
-
-        <!-- 配置共享：宿主进程通过 call() 读写，模块 App 进程直接读写并 notifyChange。 -->
-        <provider
-            android:name=".config.SyncxConfigProvider"
-            android:authorities="com.twofasapp.syncxhook.config"
-            android:exported="true" />
     </application>
 
 </manifest>
