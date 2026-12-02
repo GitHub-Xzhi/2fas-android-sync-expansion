@@ -36,6 +36,12 @@ internal object HostConfigView {
         }
     }
 
+    // 注入行的点击回调入口：从当前宿主 Activity 上打开配置页。
+    fun showFor(provider: Provider) {
+        val activity = HostState.currentActivity?.get() ?: return
+        activity.runOnUiThread { show(activity, provider) }
+    }
+
     private fun showWebDav(activity: Activity) {
         val store = store(activity)
         val config = store.refresh()
