@@ -481,7 +481,7 @@ internal object HostConfigView {
             secret: Boolean = false,
         ): OutlinedField {
             val field = OutlinedField(activity, label, value, placeholder, secret)
-            form.addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)))
+            form.addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64)))
             return field
         }
 
@@ -755,9 +755,9 @@ internal object HostConfigView {
         }
     }
 
-    // OutlinedTextField 的原生实现：56dp 高、8dp 圆角、1dp outlineVariant 边框（聚焦转 primary）、
-    // 和 M3 一样把边框上沿内缩 8dp 给浮动标签留位，标签 12sp/16 用 surfaceContainerLow 遮出边框缺口，
-    // 输入文字 16sp/24。
+    // OutlinedTextField 的原生实现：组件高 64dp（上方 8dp 给浮动标签、边框盒 56dp）、
+    // 8dp 圆角、1dp outlineVariant 边框（聚焦转 primary），标签 12sp/16 用 surfaceContainerLow 遮出边框缺口，
+    // 输入文字 16sp/24；字段之间 12dp 间距，可见空隙即 8dp + 12dp = 20dp。
     private class OutlinedField(
         private val activity: Activity,
         label: String,
@@ -821,8 +821,8 @@ internal object HostConfigView {
                 )
             }
 
-            // 56dp 容器里，边框占下方 48dp。
-            addView(box, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48), Gravity.BOTTOM))
+            // M3 OutlinedTextField：64dp 组件里上方 8dp 留给浮动标签，边框盒 56dp。
+            addView(box, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56), Gravity.BOTTOM))
 
             labelView.apply {
                 text = label
