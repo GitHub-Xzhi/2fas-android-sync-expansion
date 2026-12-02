@@ -11,7 +11,7 @@ import android.graphics.Path
 // 图形与 com.twofasapp.syncx 完全一致。
 internal object SyncxDrawables {
 
-    enum class Kind { ArrowBack, CloudUpload, Gear, LockOpen, Lock }
+    enum class Kind { ArrowBack, CloudUpload, Gear, LockOpen, Lock, Security, Visibility, VisibilityOff, Check, Error }
 
     // 与上游 core/designsystem 的 drawable 保持一致。
     private const val ArrowBackPath =
@@ -53,6 +53,41 @@ internal object SyncxDrawables {
             "q33,0 56.5,23.5T800,400v400q0,33 -23.5,56.5T720,880L240,880ZM480,680q33,0 56.5,-23.5T560,600" +
             "t-23.5,-56.5Q513,520 480,520t-56.5,23.5Q400,567 400,600t23.5,56.5Q447,680 480,680Z"
 
+    private const val SecurityPath =
+        "M480,796q97,-30 162,-118.5T718,480L480,480v-315l-240,90v207q0,7 2,18h238v316ZM467,875q-6,-1 -12,-3" +
+            " -135,-45 -215,-166.5T160,444v-189q0,-25 14.5,-45t37.5,-29l240,-90q14,-5 28,-5t28,5l240,90" +
+            "q23,9 37.5,29t14.5,45v189q0,140 -80,261.5T505,872q-6,2 -12,3t-13,1q-7,0 -13,-1Z"
+
+    private const val VisibilityPath =
+        "M607.5,587.5Q660,535 660,460t-52.5,-127.5Q555,280 480,280t-127.5,52.5Q300,385 300,460t52.5,127.5" +
+            "Q405,640 480,640t127.5,-52.5ZM403.5,536.5Q372,505 372,460t31.5,-76.5Q435,352 480,352t76.5,31.5" +
+            "Q588,415 588,460t-31.5,76.5Q525,568 480,568t-76.5,-31.5ZM214,678.5Q94,597 40,460q54,-137 174,-218.5" +
+            "T480,160q146,0 266,81.5T920,460q-54,137 -174,218.5T480,760q-146,0 -266,-81.5ZM480,460ZM687.5,620.5" +
+            "Q782,561 832,460q-50,-101 -144.5,-160.5T480,240q-113,0 -207.5,59.5T128,460q50,101 144.5,160.5" +
+            "T480,680q113,0 207.5,-59.5Z"
+
+    private const val VisibilityOffPath =
+        "m644,532 l-58,-58q9,-47 -27,-88t-93,-32l-58,-58q17,-8 34.5,-12t37.5,-4q75,0 127.5,52.5T660,460" +
+            "q0,20 -4,37.5T644,532ZM772,658 L714,602q38,-29 67.5,-63.5T832,460q-50,-101 -143.5,-160.5T480,240" +
+            "q-29,0 -57,4t-55,12l-62,-62q41,-17 84,-25.5t90,-8.5q151,0 269,83.5T920,460q-23,59 -60.5,109.5" +
+            "T772,658ZM792,904L624,738q-35,11 -70.5,16.5T480,760q-151,0 -269,-83.5T40,460q21,-53 53,-98.5" +
+            "t73,-81.5L56,168l56,-56 736,736 -56,56ZM222,336q-29,26 -53,57t-41,67q50,101 143.5,160.5T480,680" +
+            "q20,0 39,-2.5t39,-5.5l-36,-38q-11,3 -21,4.5t-21,1.5q-75,0 -127.5,-52.5T300,460q0,-11 1.5,-21t4.5,-21" +
+            "l-84,-82ZM541,429ZM390,504Z"
+
+    private const val CheckPath =
+        "m382,606 l339,-339q12,-12 28,-12t28,12q12,12 12,28.5T777,324L410,692q-12,12 -28,12t-28,-12L182,520" +
+            "q-12,-12 -11.5,-28.5T183,463q12,-12 28.5,-12t28.5,12l142,143Z"
+
+    private const val ErrorPath =
+        "M508.5,668.5Q520,657 520,640t-11.5,-28.5Q497,600 480,600t-28.5,11.5Q440,623 440,640t11.5,28.5" +
+            "Q463,680 480,680t28.5,-11.5ZM508.5,508.5Q520,497 520,480v-160q0,-17 -11.5,-28.5T480,280" +
+            "q-17,0 -28.5,11.5T440,320v160q0,17 11.5,28.5T480,520q17,0 28.5,-11.5ZM480,880q-83,0 -156,-31.5" +
+            "T197,763q-54,-54 -85.5,-127T80,480q0,-83 31.5,-156T197,197q54,-54 127,-85.5T480,80q83,0 156,31.5" +
+            "T763,197q54,54 85.5,127T880,480q0,83 -31.5,156T763,763q-54,54 -127,85.5T480,880ZM480,800" +
+            "q134,0 227,-93t93,-227q0,-134 -93,-227t-227,-93q-134,0 -227,93t-93,227q0,134 93,227t227,93" +
+            "ZM480,480Z"
+
     fun create(kind: Kind, color: Int, sizePx: Int): Bitmap {
         val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
@@ -66,6 +101,11 @@ internal object SyncxDrawables {
                 Kind.Gear -> SettingsPath
                 Kind.LockOpen -> LockOpenPath
                 Kind.Lock -> LockPath
+                Kind.Security -> SecurityPath
+                Kind.Visibility -> VisibilityPath
+                Kind.VisibilityOff -> VisibilityOffPath
+                Kind.Check -> CheckPath
+                Kind.Error -> ErrorPath
                 Kind.ArrowBack -> ArrowBackPath
             }
         }).build()
