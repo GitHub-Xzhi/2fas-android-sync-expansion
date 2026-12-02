@@ -64,7 +64,6 @@ object DataLayerHooks {
             object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     runCatching {
-                        val store = HostState.hookConfigStore ?: return@runCatching
                         val repository = param.thisObject as? BackupRepository ?: return@runCatching
                         val fallback = XposedHelpers.getObjectField(param.thisObject, "googleDrive")
                             as? GoogleDrive
@@ -73,27 +72,56 @@ object DataLayerHooks {
                             as? BackupLocalSource
                             ?: return@runCatching
 
-                        val routed = RoutedGoogleDrive(
-                            configStore = store,
-                            backupLocalSource = local,
-                            storeFactory = CloudStoreFactory(
-                                httpClient = createSyncxHttpClient(),
-                                timeProvider = SystemTimeProvider(),
-                                io = Dispatchers.IO,
-                            ),
-                            timeProvider = SystemTimeProvider(),
-                            fallback = fallback,
-                        )
-
-                        XposedHelpers.setObjectField(param.thisObject, "googleDrive", routed)
-
+                        // 实例先缓存；Koin Startup 早于 App.onCreate 时配置存储还没准备好，
+                        // 先把原始对象挂起，等 HostState.init 补做路由。
                         HostState.backupRepository = repository
-                        HostState.routedGoogleDrive = routed
-                        Log.i(Tag, "RoutedGoogleDrive installed")
+                        HostState.pendingRepository = param.thisObject
+                        HostState.pendingGoogleDrive = fallback
+                        HostState.pendingLocal = local
+
+                        if (HostState.hookConfigStore != null) {
+                            route(repository, fallback, local)
+                        }
                     }.onFailure { Log.w(Tag, "route googleDrive failed", it) }
                 }
             },
         )
+    }
+
+    // App.onCreate 之后补做路由：只装配一次，避免重复包装。
+    fun routePendingRepository() {
+        runCatching {
+            if (HostState.routedGoogleDrive != null) {
+                return@runCatching
+            }
+            val repository = HostState.pendingRepository as? BackupRepository ?: return@runCatching
+            val fallback = HostState.pendingGoogleDrive ?: return@runCatching
+            val local = HostState.pendingLocal ?: return@runCatching
+            route(repository, fallback, local)
+        }.onFailure { Log.w(Tag, "route pending repository failed", it) }
+    }
+
+    private fun route(repository: BackupRepository, fallback: GoogleDrive, local: BackupLocalSource) {
+        val store = HostState.hookConfigStore ?: return
+        val target = repository as Any
+
+        val routed = RoutedGoogleDrive(
+            configStore = store,
+            backupLocalSource = local,
+            storeFactory = CloudStoreFactory(
+                httpClient = createSyncxHttpClient(),
+                timeProvider = SystemTimeProvider(),
+                io = Dispatchers.IO,
+            ),
+            timeProvider = SystemTimeProvider(),
+            fallback = fallback,
+        )
+
+        XposedHelpers.setObjectField(target, "googleDrive", routed)
+
+        HostState.backupRepository = repository
+        HostState.routedGoogleDrive = routed
+        Log.i(Tag, "RoutedGoogleDrive installed")
     }
 
     // setCloudSyncActive(String, Continuation)：
@@ -147,6 +175,22 @@ object DataLayerHooks {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (param.args.isNotEmpty()) {
                         return
+                    }
+
+                    // Koin Startup 可能在模块装载前就构造好仓库，构造函数 Hook 捕不到；
+                    // 备份页订阅状态时一定会经过这里，用调用方实例补一份缓存。
+                    val captured = param.thisObject as? BackupRepository
+                    if (captured != null) {
+                        HostState.backupRepository = captured
+                        if (HostState.routedGoogleDrive == null) {
+                            runCatching {
+                                val fallback = XposedHelpers.getObjectField(param.thisObject, "googleDrive")
+                                    as? GoogleDrive ?: return@runCatching
+                                val local = XposedHelpers.getObjectField(param.thisObject, "local")
+                                    as? BackupLocalSource ?: return@runCatching
+                                route(captured, fallback, local)
+                            }.onFailure { Log.w(Tag, "late route failed", it) }
+                        }
                     }
 
                     @Suppress("UNCHECKED_CAST")
