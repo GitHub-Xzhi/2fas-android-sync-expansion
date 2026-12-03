@@ -11,6 +11,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.SystemClock
 import android.text.Editable
@@ -1911,7 +1912,7 @@ internal object HostConfigView {
             minimumWidth = dp(58)
             setPadding(dp(12), 0, dp(12), 0)
             isClickable = true
-            setBackgroundResource(selectableItemBackgroundBorderless())
+            background = textButtonRipple()
 
             label.apply {
                 this.text = text
@@ -1955,17 +1956,23 @@ internal object HostConfigView {
             isClickable = enabledState && !loading
         }
 
+        // M3 TextButton 的 bounded ripple：波纹裁在 40dp 胶囊内，颜色取 primary 12%，
+        // 不能再用 selectableItemBackgroundBorderless，否则波纹会溢出并叠到相邻按钮上。
+        private fun textButtonRipple(): RippleDrawable {
+            val mask = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(20).toFloat()
+                setColor(Color.WHITE)
+            }
+            val rippleColor = Color.argb(31, Color.red(Primary), Color.green(Primary), Color.blue(Primary))
+            return RippleDrawable(ColorStateList.valueOf(rippleColor), null, mask)
+        }
+
         private fun dp(value: Int): Int = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_DIP,
             value.toFloat(),
             resources.displayMetrics,
         ).toInt()
-
-        private fun selectableItemBackgroundBorderless(): Int {
-            val value = TypedValue()
-            activity.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, value, true)
-            return value.resourceId
-        }
     }
 
     // androidx material3 Button 的原生实现（46dp 胶囊）：
