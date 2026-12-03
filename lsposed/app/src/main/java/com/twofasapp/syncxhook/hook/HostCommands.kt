@@ -4,10 +4,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.twofasapp.data.services.domain.CloudSyncAccounts
-import com.twofasapp.data.services.domain.CloudSyncStatus
-import com.twofasapp.data.services.domain.CloudSyncTrigger
-import com.twofasapp.data.services.local.BackupLocalSource
-import com.twofasapp.data.services.local.model.isSet
 import com.twofasapp.feature.syncx.data.CloudFileInfo
 import com.twofasapp.feature.syncx.data.CloudListResult
 import com.twofasapp.feature.syncx.data.CloudReadResult
@@ -21,10 +17,8 @@ import com.twofasapp.feature.syncx.data.SyncxProvider
 import com.twofasapp.feature.syncx.data.createSyncxHttpClient
 import com.twofasapp.syncxhook.HostState
 import com.twofasapp.syncxhook.ui.SystemTimeProvider
-import de.robv.android.xposed.XposedHelpers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 // 宿主进程内的命令执行：官方 App 内注入的界面直接调用，
@@ -45,19 +39,19 @@ object HostCommands {
     fun syncNow(password: String?) {
         GlobalScope.launch(Dispatchers.IO) {
             runCatching {
-                val repository = HostState.resolveRepository() ?: return@runCatching
+                if (HostRepositoryBridge.ensureRepository() == null) return@runCatching
                 val config = HostState.hookConfigStore?.get() ?: return@runCatching
                 val primary = config.primaryProvider() ?: return@runCatching
 
                 val lastSync = lastSyncMillis(config, primary)
 
                 val trigger = when {
-                    password.isNullOrBlank().not() -> CloudSyncTrigger.EnterPassword
-                    lastSync > 0 -> CloudSyncTrigger.AppStart
-                    else -> CloudSyncTrigger.FirstConnect
+                    password.isNullOrBlank().not() -> "EnterPassword"
+                    lastSync > 0 -> "AppStart"
+                    else -> "FirstConnect"
                 }
 
-                repository.dispatchCloudSync(trigger, password)
+                HostRepositoryBridge.dispatch(trigger, password)
             }.onFailure { Log.w(Tag, "syncNow failed", it) }
         }
     }
@@ -66,18 +60,15 @@ object HostCommands {
     fun syncNow(provider: SyncxProvider, onDone: (CommandResult) -> Unit = {}) {
         GlobalScope.launch(Dispatchers.IO) {
             val result = runCatching {
-                val repository = HostState.resolveRepository()
-                    ?: return@runCatching CommandResult(false, message = "备份服务尚未就绪")
+                if (HostRepositoryBridge.ensureRepository() == null) {
+                    return@runCatching CommandResult(false, message = "备份服务尚未就绪")
+                }
                 val config = HostState.hookConfigStore?.get()
                     ?: return@runCatching CommandResult(false, message = "同步配置不可用")
 
                 val password = HostState.backupPassword
-                val trigger = if (lastSyncMillis(config, provider) > 0) {
-                    CloudSyncTrigger.AppStart
-                } else {
-                    CloudSyncTrigger.FirstConnect
-                }
-                repository.dispatchCloudSync(trigger, password)
+                val trigger = if (lastSyncMillis(config, provider) > 0) "AppStart" else "FirstConnect"
+                HostRepositoryBridge.dispatch(trigger, password)
                 CommandResult(true)
             }.getOrElse { CommandResult(false, message = it.message ?: "同步失败") }
 
@@ -91,28 +82,29 @@ object HostCommands {
         GlobalScope.launch(Dispatchers.IO) {
             var client: io.ktor.client.HttpClient? = null
             val result = try {
-                val repository = HostState.resolveRepository()
-                    ?: return@launch deliver { onDone(CommandResult(false, message = "备份服务尚未就绪")) }
+                if (HostRepositoryBridge.ensureRepository() == null) {
+                    return@launch deliver { onDone(CommandResult(false, message = "备份服务尚未就绪")) }
+                }
                 val config = HostState.hookConfigStore?.get()
                     ?: return@launch deliver { onDone(CommandResult(false, message = "同步配置不可用")) }
 
-                val status = runCatching { repository.observeCloudBackupStatus().first() }.getOrNull()
-                val remoteKey = runCatching { repository.getRemoteBackupKey() }.getOrNull()
+                val status = HostRepositoryBridge.backupState()
+                val remoteKey = HostRepositoryBridge.remoteKey()
                 val password = HostState.backupPassword
 
                 // 与 syncx 相同的保护：云端已加密但本机既没有密码也没有加密密钥时，不写明文备份。
-                if (status?.encrypted == true && password.isNullOrEmpty() && remoteKey.isSet().not()) {
+                if (status?.encrypted == true && password.isNullOrEmpty() && remoteKey?.isSet != true) {
                     return@launch deliver {
                         onDone(CommandResult(false, message = "备份已加密，但本机没有可用的备份密码"))
                     }
                 }
 
-                val content = repository.createBackupContentSerialized(
+                val content = HostRepositoryBridge.createBackupContent(
                     password = password,
                     keyEncoded = remoteKey?.keyEncoded?.ifBlank { null },
                     saltEncoded = remoteKey?.saltEncoded?.ifBlank { null },
                     account = config.accountLabel(provider),
-                )
+                ) ?: return@launch deliver { onDone(CommandResult(false, message = "无法生成备份内容")) }
 
                 client = createSyncxHttpClient()
                 val store = CloudStoreFactory(client, SystemTimeProvider(), Dispatchers.IO)
@@ -145,23 +137,26 @@ object HostCommands {
     fun enableSync(provider: SyncxProvider, onDone: (CommandResult) -> Unit = {}) {
         GlobalScope.launch(Dispatchers.IO) {
             val result = runCatching {
-                val repository = HostState.resolveRepository()
-                    ?: return@runCatching CommandResult(false, message = "备份服务尚未就绪")
+                if (HostRepositoryBridge.ensureRepository() == null) {
+                    return@runCatching CommandResult(false, message = "备份服务尚未就绪")
+                }
                 val store = HostState.hookConfigStore
                     ?: return@runCatching CommandResult(false, message = "同步配置不可用")
                 val config = store.get().withEnabled(provider, true)
 
                 store.save(config)
 
-                val status = runCatching { repository.observeCloudBackupStatus().first() }.getOrNull()
+                val status = HostRepositoryBridge.backupState()
                 val anotherSyncActive = status?.active == true
                 if (!anotherSyncActive) {
-                    repository.setCloudSyncActive(config.accountLabel(provider))
+                    HostRepositoryBridge.setCloudSyncActive(config.accountLabel(provider))
                 }
 
                 val password = HostState.backupPassword
-                val trigger = if (anotherSyncActive) CloudSyncTrigger.AppStart else CloudSyncTrigger.FirstConnect
-                repository.dispatchCloudSync(trigger, password)
+                HostRepositoryBridge.dispatch(
+                    trigger = if (anotherSyncActive) "AppStart" else "FirstConnect",
+                    password = password,
+                )
                 CommandResult(true)
             }.getOrElse { CommandResult(false, message = it.message ?: "启用同步失败") }
 
@@ -174,19 +169,20 @@ object HostCommands {
     fun disableSync(provider: SyncxProvider, onDone: (CommandResult) -> Unit = {}) {
         GlobalScope.launch(Dispatchers.IO) {
             val result = runCatching {
-                val repository = HostState.resolveRepository()
-                    ?: return@runCatching CommandResult(false, message = "备份服务尚未就绪")
+                if (HostRepositoryBridge.ensureRepository() == null) {
+                    return@runCatching CommandResult(false, message = "备份服务尚未就绪")
+                }
                 val store = HostState.hookConfigStore
                     ?: return@runCatching CommandResult(false, message = "同步配置不可用")
                 val nextConfig = store.get().withEnabled(provider, false)
 
                 store.save(nextConfig)
 
-                val status = runCatching { repository.observeCloudBackupStatus().first() }.getOrNull()
+                val status = HostRepositoryBridge.backupState()
                 val googleActive = status?.active == true && configOrNull(status.account) == null
                 if (nextConfig.enabledProviders().isEmpty() && !googleActive) {
-                    repository.setCloudSyncNotConfigured()
-                    repository.publishCloudSyncStatus(CloudSyncStatus.Default)
+                    HostRepositoryBridge.setCloudSyncNotConfigured()
+                    HostRepositoryBridge.publishDefaultStatus()
                 }
                 CommandResult(true)
             }.getOrElse { CommandResult(false, message = it.message ?: "停用同步失败") }
@@ -281,10 +277,11 @@ object HostCommands {
         GlobalScope.launch(Dispatchers.IO) {
             var client: io.ktor.client.HttpClient? = null
             val result = try {
-                val repository = HostState.resolveRepository()
-                    ?: return@launch deliver {
+                if (HostRepositoryBridge.ensureRepository() == null) {
+                    return@launch deliver {
                         onDone(CommandResult(false, fileName = fileName, message = "备份服务尚未就绪"))
                     }
+                }
                 val config = HostState.hookConfigStore?.get()
                     ?: return@launch deliver {
                         onDone(CommandResult(false, fileName = fileName, message = "同步配置不可用"))
@@ -316,8 +313,10 @@ object HostCommands {
                         is CloudWriteResult.Success -> {
                             val password = HostState.backupPassword
                             val lastSync = lastSyncMillis(config, provider)
-                            val trigger = if (lastSync > 0) CloudSyncTrigger.AppStart else CloudSyncTrigger.FirstConnect
-                            repository.dispatchCloudSync(trigger, password)
+                            HostRepositoryBridge.dispatch(
+                                trigger = if (lastSync > 0) "AppStart" else "FirstConnect",
+                                password = password,
+                            )
                             CommandResult(true, fileName = fileName)
                         }
 
@@ -347,12 +346,9 @@ object HostCommands {
         onDone: (encrypted: Boolean, hasPassword: Boolean, syncActive: Boolean) -> Unit,
     ) {
         GlobalScope.launch(Dispatchers.IO) {
-            val repository = HostState.resolveRepository()
             val config = HostState.hookConfigStore?.refresh()
             val syncActive = config?.enabledProviders()?.isNotEmpty() == true
-            val status = repository?.let {
-                runCatching { it.observeCloudBackupStatus().first() }.getOrNull()
-            }
+            val status = HostRepositoryBridge.backupState()
             val statusOwned = syncActive && config?.providerFromAccount(status?.account) != null
             val encrypted = statusOwned && status?.encrypted == true
 
@@ -372,8 +368,7 @@ object HostCommands {
 
                 HostState.backupPassword = password
                 if (syncActive) {
-                    HostState.resolveRepository()
-                        ?.dispatchCloudSync(CloudSyncTrigger.SetPassword, password)
+                    HostRepositoryBridge.dispatch("SetPassword", password)
                 }
                 CommandResult(true)
             }.getOrElse { CommandResult(false, message = it.message ?: "设置密码失败") }
@@ -400,12 +395,13 @@ object HostCommands {
                     return@runCatching CommandResult(true)
                 }
 
-                val repository = HostState.resolveRepository()
-                    ?: return@runCatching CommandResult(false, message = "备份服务尚未就绪")
-                if (!repository.checkCloudBackupPassword(password)) {
+                if (HostRepositoryBridge.ensureRepository() == null) {
+                    return@runCatching CommandResult(false, message = "备份服务尚未就绪")
+                }
+                if (!HostRepositoryBridge.checkCloudBackupPassword(password)) {
                     return@runCatching CommandResult(false, message = "备份密码不正确。")
                 }
-                repository.dispatchCloudSync(CloudSyncTrigger.RemovePassword, password)
+                HostRepositoryBridge.dispatch("RemovePassword", password)
                 HostState.backupPassword = null
                 CommandResult(true)
             }.getOrElse { CommandResult(false, message = it.message ?: "删除密码失败") }
@@ -419,17 +415,11 @@ object HostCommands {
     fun wipeSyncx() {
         GlobalScope.launch(Dispatchers.IO) {
             runCatching {
-                val repository = HostState.resolveRepository() ?: return@runCatching
-                val routed = HostState.routedGoogleDrive ?: return@runCatching
-                val local = XposedHelpers.getObjectField(repository, "local") as? BackupLocalSource
-                    ?: return@runCatching
-
-                val status = local.getRemoteBackupStatus()
-
-                routed.deleteBackupFiles()
-
+                if (HostRepositoryBridge.ensureRepository() == null) return@runCatching
+                val status = HostRepositoryBridge.backupState() ?: return@runCatching
                 if (CloudSyncAccounts.isSyncx(status.account)) {
-                    repository.setCloudSyncNotConfigured()
+                    HostRepositoryBridge.setCloudSyncNotConfigured()
+                    HostRepositoryBridge.publishDefaultStatus()
                 }
             }.onFailure { Log.w(Tag, "wipeSyncx failed", it) }
         }

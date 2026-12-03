@@ -9,6 +9,7 @@ import com.twofasapp.syncxhook.config.HookConfigStore
 import com.twofasapp.syncxhook.hook.DataLayerHooks
 import com.twofasapp.syncxhook.hook.HostCommandReceiver
 import com.twofasapp.syncxhook.hook.HostReconciler
+import com.twofasapp.syncxhook.hook.HostRepositoryBridge
 
 // 宿主进程共享状态：由 App.onCreate / 仓库构造 Hook 初始化，数据层各 Hook 读取。
 // 官方 dex 里没有 org.koin.core.context.GlobalContext（R8 移除），
@@ -26,7 +27,11 @@ object HostState {
     var reconciler: HostReconciler? = null
         private set
 
-    // 官方备份仓库实例：构造后由 DataLayerHooks 缓存，状态源与命令层直接调用。
+    // 官方备份仓库实例（宿主 ClassLoader）。模块里的桩接口与宿主不是同一个 Class，
+    // 所以这里只保存 Any，实际调用统一走 HostRepositoryBridge。
+    @Volatile
+    var backupRepositoryObject: Any? = null
+
     @Volatile
     var backupRepository: BackupRepository? = null
 
@@ -114,7 +119,7 @@ object HostState {
             hookConfigStore = store
             reconciler = HostReconciler(store)
             // 仓库早于配置存储构造时，在这里补做 googleDrive 路由替换。
-            DataLayerHooks.routePendingRepository()
+            HostRepositoryBridge.installIfReady()
         }
     }
 
