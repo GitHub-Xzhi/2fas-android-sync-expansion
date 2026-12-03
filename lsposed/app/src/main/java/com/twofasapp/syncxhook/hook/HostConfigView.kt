@@ -106,14 +106,23 @@ internal object HostConfigView {
         private var backupBusy = false
         private var actionBusy: String? = null
 
+        // 同步状态来自宿主 cloudSyncStatusFlow，和 syncx 的 StatusBlock 一样实时显示。
+        private var syncStatusName: String? = null
+        private var syncErrorName: String? = null
+        private var syncStartedAt = 0L
+        private var statusPoll: Runnable? = null
+
         private val page = Page(
             activity = activity,
             title = if (provider == SyncxProvider.WEBDAV) l("WebDAV 同步", "WebDAV Sync") else l("S3 同步", "S3 Sync"),
         )
 
         fun show() {
+            syncStatusName = HostRepositoryBridge.cloudSyncStatusName()
+            syncErrorName = HostRepositoryBridge.cloudSyncStatusErrorName()
             render()
             page.attach()
+            startStatusPolling()
         }
 
         private fun render() {
@@ -144,6 +153,8 @@ internal object HostConfigView {
                     config.s3LastSyncMillis
                 },
                 remote = remoteLabel(),
+                syncStatusName = syncStatusName,
+                syncErrorName = syncErrorName,
             )
 
             page.actions(
@@ -188,13 +199,75 @@ internal object HostConfigView {
             }
         }
 
-        // syncx 的「立即同步」不置 loading，也不弹结果弹窗；失败只写页面 Snackbar。
+        // syncx 的「立即同步」不置 loading，也不弹结果弹窗；按钮点击后由状态区显示
+        // 「正在同步…」，完成后回到「上次同步：…」，失败写 Snackbar。
         private fun runSync() {
+            if (syncStartedAt != 0L) return
+            syncStartedAt = SystemClock.uptimeMillis()
+            syncStatusName = "Syncing"
+            syncErrorName = null
+            render()
+
             HostCommands.syncNow(provider) { result ->
                 if (!result.success) {
+                    syncStartedAt = 0L
+                    syncStatusName = null
+                    render()
                     page.snackbar(t(R.string.syncx_operation_error, result.message.orEmpty()))
                 }
             }
+        }
+
+        private fun startStatusPolling() {
+            stopStatusPolling()
+            val poll = object : Runnable {
+                override fun run() {
+                    if (!page.isShowing()) {
+                        statusPoll = null
+                        return
+                    }
+                    val status = HostRepositoryBridge.cloudSyncStatusName()
+                    val error = if (status == "Error") HostRepositoryBridge.cloudSyncStatusErrorName() else null
+                    val now = SystemClock.uptimeMillis()
+                    val changed = status != syncStatusName || error != syncErrorName
+                    val finishing = syncStartedAt != 0L && now - syncStartedAt >= 1500 &&
+                        status != "Syncing"
+                    var refreshed = false
+
+                    when {
+                        status == "Syncing" -> Unit
+
+                        syncStartedAt != 0L && now - syncStartedAt < 1500 ->
+                            // WorkManager 入队和发布 Syncing 有延迟，给刚点击的按钮一个稳定反馈窗口。
+                            Unit
+
+                        else -> {
+                            syncStartedAt = 0L
+                            if (status == "Synced" || status == "Default") {
+                                if (changed || finishing) {
+                                    config = store.refresh()
+                                    refreshed = true
+                                }
+                            }
+                        }
+                    }
+
+                    if (changed || refreshed) {
+                        syncStatusName = status
+                        syncErrorName = error
+                        render()
+                    }
+
+                    page.postDelayed(this, 500)
+                }
+            }
+            statusPoll = poll
+            page.postDelayed(poll, 500)
+        }
+
+        private fun stopStatusPolling() {
+            statusPoll?.let { page.removeCallbacks(it) }
+            statusPoll = null
         }
 
         private fun requestEnable() {
@@ -2335,6 +2408,16 @@ internal object HostConfigView {
             runCatching { dialog.dismiss() }
         }
 
+        fun isShowing(): Boolean = runCatching { dialog.isShowing }.getOrDefault(false)
+
+        fun postDelayed(runnable: Runnable, delayMillis: Long) {
+            root.postDelayed(runnable, delayMillis)
+        }
+
+        fun removeCallbacks(runnable: Runnable) {
+            root.removeCallbacks(runnable)
+        }
+
         fun reset() {
             content.removeAllViews()
         }
@@ -2426,19 +2509,37 @@ internal object HostConfigView {
         }
 
         // 状态区：14sp 状态行（生效时 primary）；远程位置 13sp onSurfaceVariant。
-        fun status(active: Boolean, lastSyncMillis: Long, remote: String) {
+        // 文案与 syncx 的 StatusBlock 一致：优先显示 live CloudSyncStatus，其次回退到最近同步时间。
+        fun status(
+            active: Boolean,
+            lastSyncMillis: Long,
+            remote: String,
+            syncStatusName: String? = null,
+            syncErrorName: String? = null,
+        ) {
             val column = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(16), 0, dp(16), 0)
             }
 
+            val statusText = when {
+                !active -> l("未启用", "Inactive")
+                syncStatusName == "Syncing" -> t(R.string.syncx_status_syncing)
+                syncStatusName == "Error" -> {
+                    val detail = syncErrorMessage(syncErrorName)
+                    if (detail == null) {
+                        t(R.string.syncx_status_waiting)
+                    } else {
+                        t(R.string.syncx_status_error, detail)
+                    }
+                }
+                lastSyncMillis == 0L -> t(R.string.syncx_status_waiting)
+                else -> t(R.string.syncx_status_synced, formatRelative(lastSyncMillis))
+            }
+
             column.addView(
                 TextView(activity).apply {
-                    text = if (active) {
-                        t(R.string.syncx_status_synced, formatRelative(lastSyncMillis))
-                    } else {
-                        l("未启用", "Inactive")
-                    }
+                    text = statusText
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                     setTextColor(if (active) Primary else OnSurfaceVariant)
                     includeFontPadding = false
@@ -2726,6 +2827,18 @@ internal object HostConfigView {
             value.toFloat(),
             activity.resources.displayMetrics,
         ).toInt()
+    }
+
+    // 与 syncx 的 syncErrorMessage 对应；密码解密错误不显示错误，回到「等待同步」由密码弹窗处理。
+    private fun syncErrorMessage(name: String?): String? = when (name) {
+        "AuthFailure", "CredentialsNotFound", "GoogleAuthFailure", "GoogleUserPermissionDenied" ->
+            t(R.string.syncx_error_auth)
+        "NetworkUnavailable", "GooglePlayServicesUnavailable" -> t(R.string.syncx_error_network)
+        "HttpApiFailure" -> t(R.string.syncx_error_http)
+        "FileNotFound", "NotFound" -> t(R.string.syncx_error_not_found)
+        "Configuration" -> t(R.string.syncx_error_configuration)
+        "DecryptNoPassword", "DecryptWrongPassword", "DecryptUnknownFailure" -> null
+        else -> t(R.string.syncx_error_unknown)
     }
 
     // 相对时间：与 MdtLocale.formatDuration 的展示口径一致。

@@ -286,6 +286,33 @@ internal object HostRepositoryBridge {
         return invokeSuspend(repositoryObject, "checkCloudBackupPassword", password) as? Boolean ?: false
     }
 
+    // 读取宿主 cloudSyncStatusFlow 的当前值，用于同步页实时展示「正在同步 / 同步错误 / 已同步」。
+    // StateFlow 的值通过反射 getValue() 取，不跨越模块与宿主的 Flow 类型。
+    fun cloudSyncStatusName(): String? = cloudSyncStatusValue()?.javaClass?.simpleName
+
+    fun cloudSyncStatusErrorName(): String? {
+        val status = cloudSyncStatusValue() ?: return null
+        return runCatching {
+            (XposedHelpers.getObjectField(status, "error") as Enum<*>).name
+        }.getOrNull()
+    }
+
+    private fun cloudSyncStatusValue(): Any? {
+        val repositoryObject = repository ?: return null
+        val flow = runCatching {
+            XposedHelpers.getObjectField(repositoryObject, "cloudSyncStatusFlow")
+        }.getOrNull() ?: runCatching {
+            repositoryObject.javaClass.methods.firstOrNull {
+                it.name == "observeCloudSyncStatus" && it.parameterCount == 0
+            }?.invoke(repositoryObject)
+        }.getOrNull() ?: return null
+        return runCatching {
+            flow.javaClass.methods.firstOrNull {
+                it.name == "getValue" && it.parameterCount == 0
+            }?.invoke(flow)
+        }.getOrNull()
+    }
+
     fun deleteRemoteBackupKey() {
         val repositoryObject = repository ?: return
         runCatching {
