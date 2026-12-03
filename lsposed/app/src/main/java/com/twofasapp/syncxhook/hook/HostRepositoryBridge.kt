@@ -266,19 +266,63 @@ internal object HostRepositoryBridge {
         }.onFailure { Log.w(Tag, "publishCloudSyncStatus failed", it) }
     }
 
-    fun dispatch(trigger: String, password: String?) {
-        val repositoryObject = repository ?: return
-        runCatching {
-            val method = repositoryObject.javaClass.methods.firstOrNull {
-                it.name == "dispatchCloudSync" && it.parameterCount == 2
-            } ?: return
+    // 宿主用 R8 混淆了 androidx.work，模块里拿不到 WorkManager 类；唯一可靠的入口
+    // 是宿主自己的 CloudSyncWorkDispatcher。它的 tryDispatch 会先要求宿主远端状态是
+    // ACTIVE；扩展状态独立存在自己的配置里，不能长期改写宿主状态（那属于 Google Drive），
+    // 所以只在入队这一瞬间临时置 ACTIVE，随后恢复。
+    fun dispatch(trigger: String, password: String?): Boolean {
+        val repositoryObject = repository ?: return false
+        val dispatched = runCatching {
+            dispatchWithDispatcher(repositoryObject, trigger, password)
+        }.onFailure { Log.w(Tag, "dispatch through host dispatcher failed", it) }.getOrDefault(false)
+        if (dispatched) {
+            Log.i(Tag, "dispatched CloudSyncWork trigger=$trigger")
+            return true
+        }
+
+        Log.w(Tag, "CloudSyncWork not enqueued (host state is not active)")
+        return false
+    }
+
+    private fun dispatchWithDispatcher(
+        repositoryObject: Any,
+        trigger: String,
+        password: String?,
+    ): Boolean {
+        val dispatcher = runCatching {
+            XposedHelpers.getObjectField(repositoryObject, "cloudSyncWorkDispatcher")
+        }.getOrNull() ?: return false
+        val method = dispatcher.javaClass.methods.firstOrNull {
+            it.name == "tryDispatch" && it.parameterCount >= 2 && it.parameterTypes[0].isEnum
+        } ?: return false
+
+        val local = localSource ?: return false
+        val status = invokeSuspend(local, "getRemoteBackupStatus") ?: return false
+        val originalState = XposedHelpers.getObjectField(status, "state") as? Enum<*> ?: return false
+        val alreadyActive = originalState.name == "ACTIVE"
+        if (!alreadyActive) {
+            val active = java.lang.Enum.valueOf(
+                originalState.javaClass.asSubclass(Enum::class.java) as Class<out Enum<*>>,
+                "ACTIVE",
+            )
+            XposedHelpers.setObjectField(status, "state", active)
+            invokeSuspend(local, "setRemoteBackupStatus", status)
+        }
+
+        return try {
             val triggerClass = method.parameterTypes[0]
-            val enumValue = java.lang.Enum.valueOf(
+            val triggerValue = java.lang.Enum.valueOf(
                 triggerClass.asSubclass(Enum::class.java) as Class<out Enum<*>>,
                 trigger,
             )
-            method.invoke(repositoryObject, enumValue, password)
-        }.onFailure { Log.w(Tag, "dispatchCloudSync failed", it) }
+            method.invoke(dispatcher, triggerValue, password)
+            true
+        } finally {
+            if (!alreadyActive) {
+                XposedHelpers.setObjectField(status, "state", originalState)
+                invokeSuspend(local, "setRemoteBackupStatus", status)
+            }
+        }
     }
 
     fun checkCloudBackupPassword(password: String?): Boolean {

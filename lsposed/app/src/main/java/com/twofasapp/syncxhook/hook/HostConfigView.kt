@@ -265,6 +265,15 @@ internal object HostConfigView {
                             syncStartedAt = 0L
                             if (status == "Synced" || status == "Default") {
                                 if (changed || finishing) {
+                                    if (status == "Synced" && finishing) {
+                                        // 宿主同步成功只会更新它自己的 lastSyncMillis；
+                                        // 扩展页的「上次同步」来自扩展配置，这里在手动同步成功后补写。
+                                        runCatching {
+                                            runBlocking {
+                                                store.save(config.withLastSync(provider, System.currentTimeMillis()))
+                                            }
+                                        }
+                                    }
                                     config = store.refresh()
                                     refreshed = true
                                 }
