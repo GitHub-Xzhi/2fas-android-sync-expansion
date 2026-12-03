@@ -29,7 +29,6 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import com.twofasapp.common.time.TimeProvider
 import com.twofasapp.feature.syncx.data.CloudFileInfo
 import com.twofasapp.feature.syncx.data.CloudListResult
@@ -41,7 +40,6 @@ import com.twofasapp.feature.syncx.data.SyncxBackupFileName
 import com.twofasapp.feature.syncx.data.SyncxBackupFiles
 import com.twofasapp.feature.syncx.data.SyncxConfig
 import com.twofasapp.feature.syncx.data.SyncxProvider
-import com.twofasapp.feature.syncx.data.SyncxValidator
 import com.twofasapp.feature.syncx.data.WebDavConfig
 import com.twofasapp.syncxhook.HostState
 import com.twofasapp.syncxhook.config.HookConfigStore
@@ -258,16 +256,6 @@ internal object HostConfigView {
             ).show()
         }
 
-        private fun setEnabled(enabled: Boolean) {
-            config = config.withEnabled(provider, enabled)
-            runCatching { runBlocking { store.save(config) } }
-                .onFailure { toast("保存失败：${it.message}") }
-                .onSuccess {
-                    toast(if (enabled) "已启用同步" else "已停用同步")
-                    render()
-                }
-        }
-
         // 远程位置文案：与 syncx 一致，协议名 + 主机/路径 + 目录 + 备份文件名。
         private fun remoteLabel(): String {
             val path = if (provider == SyncxProvider.WEBDAV) {
@@ -297,16 +285,9 @@ internal object HostConfigView {
             ConfigDialog(activity, provider, config) { updated ->
                 config = updated
                 runCatching { runBlocking { store.save(updated) } }
-                    .onSuccess {
-                        toast("已保存")
-                        render()
-                    }
-                    .onFailure { toast("保存失败：${it.message}") }
+                    .onSuccess { render() }
+                    .onFailure { infoDialog(title = "错误", body = "无法保存 WebDAV/S3 配置。") }
             }.show()
-        }
-
-        private fun toast(message: String) {
-            Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -435,6 +416,8 @@ internal object HostConfigView {
 
         private var httpsSwitch: SwitchToggle? = null
         private var pathStyleSwitch: SwitchToggle? = null
+        private val fieldByLabel = mutableMapOf<String, OutlinedField>()
+        private val fieldErrors = mutableMapOf<String, TextView>()
 
         private var cancelButton: DialogTextButton? = null
         private var testButton: DialogTextButton? = null
@@ -612,7 +595,7 @@ internal object HostConfigView {
             // 内容区 heightIn(min = 420, max = 560)，内部再滚动；按钮行高 56dp（40dp 按钮 + 上下 8dp）。
             val metrics = activity.resources.displayMetrics
             val available = metrics.heightPixels - dp(48) - dp(36) - dp(48) - dp(24)
-            val contentHeight = minOf(dp(560), available).coerceAtLeast(dp(360))
+            val contentHeight = minOf(dp(560), available).coerceAtLeast(dp(420))
 
             val body = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -705,7 +688,47 @@ internal object HostConfigView {
         ): OutlinedField {
             val field = OutlinedField(activity, label, value, placeholder, secret)
             form.addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64)))
+
+            // M3 supportingText：12sp/16 error，只在字段校验失败时占位。
+            val error = TextView(activity).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(ErrorColor)
+                includeFontPadding = false
+                setLineSpacing((dp(16) - dp(12)).toFloat(), 1f)
+                setPadding(dp(16), dp(4), dp(16), 0)
+                visibility = View.GONE
+            }
+            form.addView(error, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            fieldErrors[label] = error
+            fieldByLabel[label] = field
+
+            field.edit.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: Editable?) {
+                    if (error.visibility == View.VISIBLE) {
+                        error.visibility = View.GONE
+                        field.setError(false)
+                    }
+                }
+            })
             return field
+        }
+
+        private fun showFieldError(label: String, message: String) {
+            clearFieldErrors()
+            fieldErrors[label]?.apply {
+                text = message
+                visibility = View.VISIBLE
+            }
+            fieldByLabel[label]?.setError(true)
+        }
+
+        private fun clearFieldErrors() {
+            fieldErrors.forEach { (label, view) ->
+                view.visibility = View.GONE
+                fieldByLabel[label]?.setError(false)
+            }
         }
 
         private fun gap(height: Int) {
@@ -867,77 +890,78 @@ internal object HostConfigView {
         )
 
         private fun save() {
+            val validated = validatedConfig() ?: return
+            onSave(validated)
+            dismiss()
+        }
+
+        // 与 syncx 的 validatedConfig 一致：第一条错误写进对应字段的 supportingText，
+        // 不弹 Toast，也不关闭弹窗。
+        private fun validatedConfig(): SyncxConfig? {
             if (provider == SyncxProvider.WEBDAV) {
                 val current = currentWebDav()
                 val normalized = normalizeScheme(current.serverUrl, current.useHttps)
                 if (normalized == null) {
                     val explicitHttp = current.serverUrl.trim().startsWith("http://", ignoreCase = true)
-                    toast(
+                    showFieldError(
+                        "服务器地址",
                         if (explicitHttp && current.useHttps) {
                             "HTTP 已禁用。请关闭 HTTPS 开关，或改用 HTTPS 地址。"
                         } else {
                             "请输入有效的 HTTPS 地址。"
                         },
                     )
-                    return
+                    return null
                 }
                 if (!isUsableUrl(normalized)) {
-                    toast("请输入有效的 HTTPS 地址。")
-                    return
+                    showFieldError("服务器地址", "请输入有效的 HTTPS 地址。")
+                    return null
                 }
-                onSave(config.copy(webDav = current.copy(serverUrl = normalized)))
-            } else {
-                val current = currentS3()
-                val normalized = normalizeScheme(current.endpoint, current.useHttps)
-                if (normalized == null) {
-                    val explicitHttp = current.endpoint.trim().startsWith("http://", ignoreCase = true)
-                    toast(
-                        if (explicitHttp && current.useHttps) {
-                            "HTTP 已禁用。请关闭 HTTPS 开关，或改用 HTTPS 地址。"
-                        } else {
-                            "请输入有效的 HTTPS 端点。"
-                        },
-                    )
-                    return
-                }
-                if (!isUsableUrl(normalized)) {
-                    toast("请输入有效的 HTTPS 端点。")
-                    return
-                }
-                if (current.region.isEmpty()) {
-                    toast("请输入 S3 区域。")
-                    return
-                }
-                if (current.bucket.isEmpty() || current.bucket.contains('/')) {
-                    toast("请输入不含斜杠的有效存储桶名称。")
-                    return
-                }
-                if (current.accessKey.isEmpty()) {
-                    toast("请输入 Access Key。")
-                    return
-                }
-                if (current.secretKey.isEmpty()) {
-                    toast("请输入 Secret Key。")
-                    return
-                }
-                onSave(config.copy(s3 = current.copy(endpoint = normalized)))
+                clearFieldErrors()
+                return config.copy(webDav = current.copy(serverUrl = normalized))
             }
-            dismiss()
+
+            val current = currentS3()
+            val normalized = normalizeScheme(current.endpoint, current.useHttps)
+            if (normalized == null) {
+                val explicitHttp = current.endpoint.trim().startsWith("http://", ignoreCase = true)
+                showFieldError(
+                    "服务端点",
+                    if (explicitHttp && current.useHttps) {
+                        "HTTP 已禁用。请关闭 HTTPS 开关，或改用 HTTPS 地址。"
+                    } else {
+                        "请输入有效的 HTTPS 端点。"
+                    },
+                )
+                return null
+            }
+            if (!isUsableUrl(normalized)) {
+                showFieldError("服务端点", "请输入有效的 HTTPS 端点。")
+                return null
+            }
+            if (current.region.isEmpty()) {
+                showFieldError("区域", "请输入 S3 区域。")
+                return null
+            }
+            if (current.bucket.isEmpty() || current.bucket.contains('/')) {
+                showFieldError("存储桶", "请输入不含斜杠的有效存储桶名称。")
+                return null
+            }
+            if (current.accessKey.isEmpty()) {
+                showFieldError("Access Key", "请输入 Access Key。")
+                return null
+            }
+            if (current.secretKey.isEmpty()) {
+                showFieldError("Secret Key", "请输入 Secret Key。")
+                return null
+            }
+            clearFieldErrors()
+            return config.copy(s3 = current.copy(endpoint = normalized))
         }
 
         // 测试连接：复用 syncx 数据层的 CloudFileStore.test()（写入并删除探针文件，验证真实读写权限）。
         private fun testConnection() {
-            val currentConfig = if (provider == SyncxProvider.WEBDAV) {
-                config.copy(webDav = currentWebDav())
-            } else {
-                config.copy(s3 = currentS3())
-            }
-            val validated = SyncxValidator.validate(currentConfig, provider).config
-            if (validated == null) {
-                showTestResult(false, "连接失败：配置不完整或无效。")
-                return
-            }
-
+            val validated = validatedConfig() ?: return
             hideTestResult()
             updateActionsState(testing = true)
 
@@ -1016,14 +1040,6 @@ internal object HostConfigView {
         private fun isUsableUrl(value: String): Boolean {
             val url = runCatching { io.ktor.http.Url(value) }.getOrNull() ?: return false
             return url.host.isNotBlank() && url.parameters.isEmpty() && url.fragment.isEmpty()
-        }
-
-        private fun normalizeUrl(url: String, useHttps: Boolean): String {
-            return normalizeScheme(url, useHttps) ?: url.trim()
-        }
-
-        private fun toast(message: String) {
-            Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
         }
 
         private fun dp(value: Int): Int = TypedValue.applyDimension(
@@ -1732,16 +1748,14 @@ internal object HostConfigView {
         private val box = FrameLayout(activity)
         private var secretVisible = false
         private var floatedState: Boolean? = null
+        private var errorState = false
 
         init {
             clipChildren = false
             clipToPadding = false
 
             box.apply {
-                background = StateListDrawable().apply {
-                    addState(intArrayOf(android.R.attr.state_focused), border(Primary, 2))
-                    addState(intArrayOf(), border(OutlineVariant, 1))
-                }
+                background = borderStates()
                 setAddStatesFromChildren(true)
             }
 
@@ -1850,6 +1864,20 @@ internal object HostConfigView {
             params.topMargin = if (floated) 0 else dp(25)
             labelView.layoutParams = params
             edit.hint = if (floated && edit.text.isEmpty()) placeholder else null
+        }
+
+        fun setError(value: Boolean) {
+            if (errorState == value) return
+            errorState = value
+            box.background = borderStates()
+            refreshDrawableState()
+        }
+
+        private fun borderStates(): StateListDrawable = StateListDrawable().apply {
+            val normalColor = if (errorState) ErrorColor else OutlineVariant
+            val focusedColor = if (errorState) ErrorColor else Primary
+            addState(intArrayOf(android.R.attr.state_focused), border(focusedColor, 2))
+            addState(intArrayOf(), border(normalColor, 1))
         }
 
         private fun border(color: Int, width: Int): GradientDrawable = GradientDrawable().apply {
