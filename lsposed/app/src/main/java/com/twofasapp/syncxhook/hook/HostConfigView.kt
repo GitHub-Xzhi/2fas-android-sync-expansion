@@ -92,9 +92,10 @@ internal object HostConfigView {
         private val store = configStore(activity)
         private var config: SyncxConfig = store.refresh()
 
-        // 与 syncx 的 loading/backupInProgress/fileActionInProgress/actionInProgress 对齐：
-        // 任一命令执行期间三个按钮一起禁用，执行中的按钮显示转圈。
-        private var busy: String? = null
+        // 与 syncx 的 loading/backupInProgress/fileActionInProgress/actionInProgress 分离：
+        // 备份按钮只看 backupBusy，启用/停用只看 actionBusy。
+        private var backupBusy = false
+        private var actionBusy: String? = null
 
         private val page = Page(
             activity = activity,
@@ -138,7 +139,8 @@ internal object HostConfigView {
 
             page.actions(
                 active = config.isEnabled(provider),
-                busy = busy,
+                backupBusy = backupBusy,
+                actionBusy = actionBusy,
                 onBackupNow = { runBackup() },
                 onSyncNow = { runSync() },
                 onCloudFiles = { openCloudFiles() },
@@ -149,99 +151,90 @@ internal object HostConfigView {
             page.textBlock("凭据仅在本机加密保存；备份数据会在离开设备前由 2FAS 加密。")
         }
 
-        // 三个按钮的 busy/enabled 与 syncx 的 BackupActionsBlock / ActionsBlock 一致：
-        // 命令执行期间三个按钮一起禁用，执行中的按钮显示 24dp 转圈。
+        // 备份按钮的 busy/enabled 与 syncx 的 BackupActionsBlock 一致：
+        // 只有备份进行中时禁用备份/同步/文件管理，启用/停用不受影响。
         private fun runBackup() {
-            if (busy != null) return
-            busy = "backup"
+            if (backupBusy) return
+            backupBusy = true
             render()
 
             HostCommands.backupNow(provider) { result ->
-                busy = null
+                backupBusy = false
                 render()
                 if (result.success) {
-                    infoDialog(
-                        title = "备份完成",
-                        body = "${result.fileName.orEmpty()} 已上传到云端。",
-                    )
+                    page.snackbar("${result.fileName.orEmpty()} 已上传到云端。")
                 } else {
-                    infoDialog(
-                        title = "备份失败",
-                        body = "原因：${result.message.orEmpty()}",
-                    )
+                    page.snackbar("原因：${result.message.orEmpty()}")
                 }
             }
         }
 
+        // syncx 的「立即同步」不置 loading，也不弹结果弹窗；失败只写页面 Snackbar。
         private fun runSync() {
-            if (busy != null) return
-            busy = "sync"
-            render()
-
             HostCommands.syncNow(provider) { result ->
-                busy = null
-                render()
                 if (!result.success) {
-                    infoDialog(title = "同步失败", body = "原因：${result.message.orEmpty()}")
+                    page.snackbar("原因：${result.message.orEmpty()}")
                 }
             }
         }
 
         private fun requestEnable() {
-            if (busy != null) return
+            if (actionBusy != null) return
             val account = config.accountLabel(provider)
             ConfirmDialog(
                 activity = activity,
                 title = "启用云端同步？",
                 body = "本地令牌将与 $account 中的备份合并，并继续使用 2FAS 现有的备份密码和加密方式。",
-                confirm = "确认",
+                confirm = "启用",
+                icon = SyncxDrawables.Kind.CloudUpload,
                 onConfirm = { runEnable() },
             ).show()
         }
 
         private fun runEnable() {
-            if (busy != null) return
-            busy = "enable"
+            if (actionBusy != null) return
+            actionBusy = "enable"
             render()
 
             HostCommands.enableSync(provider) { result ->
-                busy = null
+                actionBusy = null
                 config = store.refresh()
                 render()
                 if (!result.success) {
-                    infoDialog(title = "启用同步失败", body = "原因：${result.message.orEmpty()}")
+                    infoDialog(title = "错误", body = "无法保存 WebDAV/S3 配置。")
                 }
             }
         }
 
         private fun requestDisable() {
-            if (busy != null) return
+            if (actionBusy != null) return
             ConfirmDialog(
                 activity = activity,
                 title = "停用云端同步？",
                 body = "远程备份文件会保留，但将停止自动同步。",
-                confirm = "确认",
+                confirm = "停用",
+                icon = SyncxDrawables.Kind.CloudOff,
                 onConfirm = { runDisable() },
             ).show()
         }
 
         private fun runDisable() {
-            if (busy != null) return
-            busy = "disable"
+            if (actionBusy != null) return
+            actionBusy = "disable"
             render()
 
             HostCommands.disableSync(provider) { result ->
-                busy = null
+                actionBusy = null
                 config = store.refresh()
                 render()
                 if (!result.success) {
-                    infoDialog(title = "停用同步失败", body = "原因：${result.message.orEmpty()}")
+                    infoDialog(title = "错误", body = "无法保存 WebDAV/S3 配置。")
                 }
             }
         }
 
         private fun openCloudFiles() {
-            if (busy != null) return
+            if (backupBusy) return
             CloudFilesDialog(
                 activity = activity,
                 provider = provider,
@@ -249,6 +242,7 @@ internal object HostConfigView {
                     config = store.refresh()
                     render()
                 },
+                onMessage = { message -> page.snackbar(message) },
             ).show()
         }
 
@@ -494,7 +488,16 @@ internal object HostConfigView {
                     title = "使用 HTTPS",
                     subtitle = "关闭后允许 HTTP 端点。仅请在可信网络中使用。",
                     checked = webDav.useHttps,
-                    onChange = { webDav = webDav.copy(useHttps = it) },
+                    onChange = { enabled ->
+                        // 与 syncx 的 toggleWebDavHttps 一致：开关切换时直接把 scheme 写进地址栏。
+                        val current = urlField?.edit?.text?.toString().orEmpty()
+                        val updated = withScheme(current, enabled)
+                        webDav = webDav.copy(useHttps = enabled, serverUrl = updated)
+                        if (updated != current) {
+                            urlField?.edit?.setText(updated)
+                            urlField?.edit?.setSelection(updated.length)
+                        }
+                    },
                 )
 
                 textBlock("地址未填写 http:// 或 https:// 时，会按此开关自动补全。")
@@ -530,7 +533,15 @@ internal object HostConfigView {
                     title = "使用 HTTPS",
                     subtitle = "关闭后允许 HTTP 端点。仅请在可信网络中使用。",
                     checked = s3.useHttps,
-                    onChange = { s3 = s3.copy(useHttps = it) },
+                    onChange = { enabled ->
+                        val current = endpointField?.edit?.text?.toString().orEmpty()
+                        val updated = withScheme(current, enabled)
+                        s3 = s3.copy(useHttps = enabled, endpoint = updated)
+                        if (updated != current) {
+                            endpointField?.edit?.setText(updated)
+                            endpointField?.edit?.setSelection(updated.length)
+                        }
+                    },
                 )
                 pathStyleSwitch = addOptionSwitch(
                     icon = SyncxDrawables.Kind.Gear,
@@ -540,6 +551,30 @@ internal object HostConfigView {
                     onChange = { s3 = s3.copy(pathStyle = it) },
                 )
             }
+
+            // 与 syncx 的 updateWebDav/updateS3 一致：地址里显式写了 scheme 时，开关跟着地址走。
+            urlField?.edit?.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: Editable?) {
+                    val scheme = schemeOf(s?.toString().orEmpty()) ?: return
+                    if (httpsSwitch?.checked != scheme) {
+                        httpsSwitch?.setChecked(scheme, animate = false)
+                        webDav = webDav.copy(useHttps = scheme)
+                    }
+                }
+            })
+            endpointField?.edit?.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: Editable?) {
+                    val scheme = schemeOf(s?.toString().orEmpty()) ?: return
+                    if (httpsSwitch?.checked != scheme) {
+                        httpsSwitch?.setChecked(scheme, animate = false)
+                        s3 = s3.copy(useHttps = scheme)
+                    }
+                }
+            })
         }
 
         // 弹窗骨架：全屏透明窗口 + 居中圆角卡片；卡片内 标题 / 可滚动内容 / 右下按钮。
@@ -833,35 +868,59 @@ internal object HostConfigView {
 
         private fun save() {
             if (provider == SyncxProvider.WEBDAV) {
-                val updated = currentWebDav().let { it.copy(serverUrl = normalizeUrl(it.serverUrl, it.useHttps)) }
-                if (updated.serverUrl.isEmpty()) {
-                    toast("请输入服务器地址")
+                val current = currentWebDav()
+                val normalized = normalizeScheme(current.serverUrl, current.useHttps)
+                if (normalized == null) {
+                    val explicitHttp = current.serverUrl.trim().startsWith("http://", ignoreCase = true)
+                    toast(
+                        if (explicitHttp && current.useHttps) {
+                            "HTTP 已禁用。请关闭 HTTPS 开关，或改用 HTTPS 地址。"
+                        } else {
+                            "请输入有效的 HTTPS 地址。"
+                        },
+                    )
                     return
                 }
-                onSave(config.copy(webDav = updated))
+                if (!isUsableUrl(normalized)) {
+                    toast("请输入有效的 HTTPS 地址。")
+                    return
+                }
+                onSave(config.copy(webDav = current.copy(serverUrl = normalized)))
             } else {
-                val updated = currentS3().let { it.copy(endpoint = normalizeUrl(it.endpoint, it.useHttps)) }
-                if (updated.endpoint.isEmpty()) {
-                    toast("请输入服务端点")
+                val current = currentS3()
+                val normalized = normalizeScheme(current.endpoint, current.useHttps)
+                if (normalized == null) {
+                    val explicitHttp = current.endpoint.trim().startsWith("http://", ignoreCase = true)
+                    toast(
+                        if (explicitHttp && current.useHttps) {
+                            "HTTP 已禁用。请关闭 HTTPS 开关，或改用 HTTPS 地址。"
+                        } else {
+                            "请输入有效的 HTTPS 端点。"
+                        },
+                    )
                     return
                 }
-                if (updated.region.isEmpty()) {
-                    toast("请输入 S3 区域")
+                if (!isUsableUrl(normalized)) {
+                    toast("请输入有效的 HTTPS 端点。")
                     return
                 }
-                if (updated.bucket.isEmpty() || updated.bucket.contains('/')) {
-                    toast("请输入不含斜杠的有效存储桶名称")
+                if (current.region.isEmpty()) {
+                    toast("请输入 S3 区域。")
                     return
                 }
-                if (updated.accessKey.isEmpty()) {
-                    toast("请输入 Access Key")
+                if (current.bucket.isEmpty() || current.bucket.contains('/')) {
+                    toast("请输入不含斜杠的有效存储桶名称。")
                     return
                 }
-                if (updated.secretKey.isEmpty()) {
-                    toast("请输入 Secret Key")
+                if (current.accessKey.isEmpty()) {
+                    toast("请输入 Access Key。")
                     return
                 }
-                onSave(config.copy(s3 = updated))
+                if (current.secretKey.isEmpty()) {
+                    toast("请输入 Secret Key。")
+                    return
+                }
+                onSave(config.copy(s3 = current.copy(endpoint = normalized)))
             }
             dismiss()
         }
@@ -915,15 +974,52 @@ internal object HostConfigView {
             }.start()
         }
 
+        private fun schemeOf(raw: String): Boolean? {
+            val value = raw.trim()
+            return when {
+                value.startsWith("https://", ignoreCase = true) -> true
+                value.startsWith("http://", ignoreCase = true) -> false
+                else -> null
+            }
+        }
+
+        private fun withScheme(raw: String, useHttps: Boolean): String {
+            val value = raw.trim()
+            if (value.isEmpty()) return raw
+            val current = schemeOf(value)
+            val prefix = if (useHttps) "https://" else "http://"
+            return when {
+                current == null -> prefix + value
+                current == useHttps -> raw
+                else -> prefix + value.drop(if (current) 8 else 7)
+            }
+        }
+
+        private fun normalizeScheme(raw: String, useHttps: Boolean): String? {
+            val value = raw.trim().trimEnd('/')
+            if (value.isEmpty()) return null
+            return when {
+                value.startsWith("https://", ignoreCase = true) -> lowercaseScheme(value)
+                value.startsWith("http://", ignoreCase = true) -> {
+                    if (useHttps) null else lowercaseScheme(value)
+                }
+                value.contains("://") -> null
+                else -> (if (useHttps) "https://" else "http://") + value
+            }
+        }
+
+        private fun lowercaseScheme(value: String): String {
+            val separator = value.indexOf("://")
+            return value.take(separator).lowercase() + value.drop(separator)
+        }
+
+        private fun isUsableUrl(value: String): Boolean {
+            val url = runCatching { io.ktor.http.Url(value) }.getOrNull() ?: return false
+            return url.host.isNotBlank() && url.parameters.isEmpty() && url.fragment.isEmpty()
+        }
+
         private fun normalizeUrl(url: String, useHttps: Boolean): String {
-            val trimmed = url.trim()
-            if (trimmed.isEmpty()) {
-                return trimmed
-            }
-            if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-                return trimmed
-            }
-            return (if (useHttps) "https://" else "http://") + trimmed
+            return normalizeScheme(url, useHttps) ?: url.trim()
         }
 
         private fun toast(message: String) {
@@ -951,6 +1047,7 @@ internal object HostConfigView {
         private val body: String,
         private val confirm: String,
         private val cancel: String? = "取消",
+        private val icon: SyncxDrawables.Kind? = null,
         private val onConfirm: () -> Unit,
     ) {
         private val dialog = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
@@ -969,7 +1066,25 @@ internal object HostConfigView {
                 }
                 elevation = dp(8).toFloat()
                 isClickable = true
-                setPadding(0, dp(24), 0, dp(4))
+                setPadding(0, dp(24), 0, dp(8))
+            }
+
+            if (icon != null) {
+                card.addView(
+                    ImageView(activity).apply {
+                        setImageDrawable(
+                            BitmapDrawable(
+                                resources,
+                                SyncxDrawables.create(icon, OnSurfaceVariant, dp(24)),
+                            ),
+                        )
+                        scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    },
+                    LinearLayout.LayoutParams(dp(24), dp(24)).apply {
+                        gravity = Gravity.CENTER_HORIZONTAL
+                        bottomMargin = dp(16)
+                    },
+                )
             }
 
             card.addView(
@@ -979,10 +1094,10 @@ internal object HostConfigView {
                     setTextColor(OnSurface)
                     typeface = SemiBold
                     includeFontPadding = false
-                    gravity = Gravity.CENTER_VERTICAL
+                    gravity = Gravity.CENTER_VERTICAL or (if (icon != null) Gravity.CENTER_HORIZONTAL else Gravity.START)
                     setPadding(dp(24), 0, dp(24), dp(16))
                 },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)),
             )
 
             card.addView(
@@ -991,7 +1106,7 @@ internal object HostConfigView {
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                     setTextColor(OnSurfaceVariant)
                     includeFontPadding = false
-                    setLineSpacing(dp(4).toFloat(), 1f)
+                    setLineSpacing(dp(2).toFloat(), 1f)
                     setPadding(dp(24), 0, dp(24), dp(16))
                 },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
@@ -1000,7 +1115,7 @@ internal object HostConfigView {
             val actions = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL or Gravity.END
-                setPadding(dp(16), dp(8), dp(16), dp(8))
+                setPadding(0, dp(8), 0, 0)
             }
 
             if (cancel != null) {
@@ -1018,8 +1133,9 @@ internal object HostConfigView {
                 },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)),
             )
+            actions.addView(View(activity), LinearLayout.LayoutParams(dp(16), dp(1)))
 
-            card.addView(actions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)))
+            card.addView(actions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
 
             val metrics = activity.resources.displayMetrics
             val cardWidth = if (metrics.widthPixels < dp(600)) dp(320) else minOf(dp(560), metrics.widthPixels - dp(48))
@@ -1053,6 +1169,7 @@ internal object HostConfigView {
         private val activity: Activity,
         private val provider: SyncxProvider,
         private val onChanged: () -> Unit,
+        private val onMessage: (String) -> Unit,
     ) {
         private val dialog = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         private val rows = LinearLayout(activity)
@@ -1082,7 +1199,7 @@ internal object HostConfigView {
                 }
                 elevation = dp(8).toFloat()
                 isClickable = true
-                setPadding(0, dp(24), 0, dp(4))
+                setPadding(0, dp(24), 0, dp(8))
             }
 
             card.addView(
@@ -1159,18 +1276,18 @@ internal object HostConfigView {
             content.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
             card.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            card.addView(View(activity), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(12)))
 
             val actions = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL or Gravity.END
-                setPadding(dp(16), dp(8), dp(16), dp(8))
+                setPadding(0, dp(8), 0, 0)
             }
             actions.addView(
                 DialogTextButton(activity, "确定") { dismiss() },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)),
             )
-            card.addView(actions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)))
+            actions.addView(View(activity), LinearLayout.LayoutParams(dp(16), dp(1)))
+            card.addView(actions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
 
             val metrics = activity.resources.displayMetrics
             val cardWidth = if (metrics.widthPixels < dp(600)) dp(320) else minOf(dp(560), metrics.widthPixels - dp(48))
@@ -1349,6 +1466,7 @@ internal object HostConfigView {
                 title = "删除备份文件？",
                 body = "确定从云端删除 $fileName？此操作无法撤销。",
                 confirm = "删除",
+                icon = SyncxDrawables.Kind.DeleteForever,
                 onConfirm = { performDelete(fileName) },
             ).show()
         }
@@ -1362,23 +1480,9 @@ internal object HostConfigView {
                 dismiss()
                 if (result.success) {
                     onChanged()
-                    ConfirmDialog(
-                        activity = activity,
-                        title = "文件已删除",
-                        body = "$fileName 已从云端删除。",
-                        confirm = "确定",
-                        cancel = null,
-                        onConfirm = {},
-                    ).show()
+                    onMessage("$fileName 已从云端删除。")
                 } else {
-                    ConfirmDialog(
-                        activity = activity,
-                        title = "删除失败",
-                        body = "原因：${result.message.orEmpty()}",
-                        confirm = "确定",
-                        cancel = null,
-                        onConfirm = {},
-                    ).show()
+                    onMessage("原因：${result.message.orEmpty()}")
                 }
             }
         }
@@ -1389,6 +1493,7 @@ internal object HostConfigView {
                 title = "恢复备份？",
                 body = "将用 $fileName 的内容完全覆盖本地令牌。本地中不在此备份内的令牌会被永久删除。",
                 confirm = "恢复",
+                icon = SyncxDrawables.Kind.CloudUpload,
                 onConfirm = { performRestore(fileName) },
             ).show()
         }
@@ -1402,23 +1507,9 @@ internal object HostConfigView {
                 dismiss()
                 if (result.success) {
                     onChanged()
-                    ConfirmDialog(
-                        activity = activity,
-                        title = "恢复完成",
-                        body = "本地令牌已替换为 $fileName 的内容。",
-                        confirm = "确定",
-                        cancel = null,
-                        onConfirm = {},
-                    ).show()
+                    onMessage("本地令牌已替换为 $fileName 的内容。")
                 } else {
-                    ConfirmDialog(
-                        activity = activity,
-                        title = "恢复失败",
-                        body = "原因：${result.message.orEmpty()}",
-                        confirm = "确定",
-                        cancel = null,
-                        onConfirm = {},
-                    ).show()
+                    onMessage("原因：${result.message.orEmpty()}")
                 }
             }
         }
@@ -1484,7 +1575,7 @@ internal object HostConfigView {
                 }
                 elevation = dp(8).toFloat()
                 isClickable = true
-                setPadding(0, dp(24), 0, dp(4))
+                setPadding(0, dp(24), 0, dp(8))
             }
 
             card.addView(
@@ -1506,7 +1597,7 @@ internal object HostConfigView {
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                     setTextColor(OnSurfaceVariant)
                     includeFontPadding = false
-                    setLineSpacing(dp(4).toFloat(), 1f)
+                    setLineSpacing(dp(2).toFloat(), 1f)
                     setPadding(dp(24), 0, dp(24), dp(16))
                 },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
@@ -1533,12 +1624,11 @@ internal object HostConfigView {
             content.addView(error, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
             card.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            card.addView(View(activity), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(12)))
 
             val actions = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL or Gravity.END
-                setPadding(dp(16), dp(8), dp(16), dp(8))
+                setPadding(0, dp(8), 0, 0)
             }
             actions.addView(
                 DialogTextButton(activity, "取消") { dismiss() },
@@ -1549,7 +1639,8 @@ internal object HostConfigView {
                 onPositive(password.edit.text.toString().trim())
             }.apply { setEnabledState(canSubmit()) }
             actions.addView(positiveButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)))
-            card.addView(actions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)))
+            actions.addView(View(activity), LinearLayout.LayoutParams(dp(16), dp(1)))
+            card.addView(actions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
 
             val metrics = activity.resources.displayMetrics
             val cardWidth = if (metrics.widthPixels < dp(600)) dp(320) else minOf(dp(560), metrics.widthPixels - dp(48))
@@ -1926,7 +2017,7 @@ internal object HostConfigView {
     }
 
     // androidx material3 Switch 的原生实现：52dp x 32dp 轨道、28dp 滑块，
-    // 选中时轨道 primary、白滑块内 16dp Check 图标（checkedIconColor = primary）。
+    // 选中时轨道 primary、滑块 onPrimary，未选中轨道 surfaceVariant、滑块 onSurfaceVariant。
     private class SwitchToggle(activity: Activity) : View(activity) {
 
         private var checkedState: Boolean = true
@@ -1936,7 +2027,6 @@ internal object HostConfigView {
         private var animator: ValueAnimator? = null
 
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val checkBitmap by lazy { SyncxDrawables.create(SyncxDrawables.Kind.Check, Primary, dp(16)) }
 
         init {
             isClickable = true
@@ -1982,12 +2072,6 @@ internal object HostConfigView {
 
             paint.color = blend(OnSurfaceVariant, Color.WHITE, fraction)
             canvas.drawCircle(cx, cy, radius, paint)
-
-            if (fraction > 0f) {
-                paint.alpha = (fraction * 255).toInt()
-                canvas.drawBitmap(checkBitmap, cx - dp(8), cy - dp(8), paint)
-                paint.alpha = 255
-            }
         }
 
         private fun blend(from: Int, to: Int, fraction: Float): Int = Color.argb(
@@ -2011,6 +2095,8 @@ internal object HostConfigView {
         private val dialog = Dialog(activity, android.R.style.Theme_Black_NoTitleBar)
         private val root = FrameLayout(activity)
         private val content = LinearLayout(activity)
+        private val snackbarView = TextView(activity)
+        private var snackbarHide: Runnable? = null
 
         init {
             root.setBackgroundColor(PageBackground)
@@ -2082,6 +2168,32 @@ internal object HostConfigView {
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
             )
 
+            // M3 Snackbar：inverseSurface 底、14sp、4dp 圆角、离底 16dp。
+            snackbarView.apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextColor(Color.parseColor("#F4EFF4"))
+                includeFontPadding = false
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(4).toFloat()
+                    setColor(Color.parseColor("#313033"))
+                }
+                elevation = dp(6).toFloat()
+                visibility = View.GONE
+            }
+            root.addView(
+                snackbarView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+                ).apply {
+                    leftMargin = dp(16)
+                    rightMargin = dp(16)
+                    bottomMargin = dp(16)
+                },
+            )
+
             dialog.setContentView(root)
             dialog.setCanceledOnTouchOutside(false)
             dialog.window?.apply {
@@ -2106,6 +2218,21 @@ internal object HostConfigView {
 
         fun reset() {
             content.removeAllViews()
+        }
+
+        fun snackbar(message: String) {
+            if (message.isBlank()) return
+            snackbarHide?.let { snackbarView.removeCallbacks(it) }
+            snackbarView.text = message
+            snackbarView.visibility = View.VISIBLE
+            snackbarView.alpha = 1f
+            val hide = Runnable {
+                snackbarView.animate().alpha(0f).setDuration(180).withEndAction {
+                    snackbarView.visibility = View.GONE
+                }.start()
+            }
+            snackbarHide = hide
+            snackbarView.postDelayed(hide, 4000)
         }
 
         // 分区标题：14sp/500 primary；首个分组上 12dp，其余上 28dp，下 8dp。
@@ -2215,14 +2342,16 @@ internal object HostConfigView {
         // 启用/停用单独一块，padding horizontal 16 / vertical 16。
         fun actions(
             active: Boolean,
-            busy: String?,
+            backupBusy: Boolean,
+            actionBusy: String?,
             onBackupNow: () -> Unit,
             onSyncNow: () -> Unit,
             onCloudFiles: () -> Unit,
             onEnable: () -> Unit,
             onDisable: () -> Unit,
         ) {
-            val enabled = busy == null
+            val backupEnabled = !backupBusy
+            val actionsEnabled = actionBusy == null
 
             val block = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -2239,8 +2368,8 @@ internal object HostConfigView {
                         activity = activity,
                         text = "立即备份",
                         filled = false,
-                        loading = busy == "backup",
-                        enabled = enabled,
+                        loading = backupBusy,
+                        enabled = backupEnabled,
                         onClick = onBackupNow,
                     ),
                     LinearLayout.LayoutParams(0, dp(46), 1f),
@@ -2254,8 +2383,8 @@ internal object HostConfigView {
                         activity = activity,
                         text = "立即同步",
                         filled = false,
-                        loading = busy == "sync",
-                        enabled = enabled,
+                        loading = false,
+                        enabled = backupEnabled,
                         onClick = onSyncNow,
                     ),
                     LinearLayout.LayoutParams(0, dp(46), 1f),
@@ -2267,8 +2396,8 @@ internal object HostConfigView {
                         activity = activity,
                         text = "立即备份",
                         filled = false,
-                        loading = busy == "backup",
-                        enabled = enabled,
+                        loading = backupBusy,
+                        enabled = backupEnabled,
                         onClick = onBackupNow,
                     ),
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)),
@@ -2281,7 +2410,7 @@ internal object HostConfigView {
                     text = "云端文件管理",
                     filled = false,
                     loading = false,
-                    enabled = enabled,
+                    enabled = backupEnabled,
                     onClick = onCloudFiles,
                 ),
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)).apply {
@@ -2303,11 +2432,11 @@ internal object HostConfigView {
                         setTextColor(Primary)
                         typeface = Medium
                         gravity = Gravity.CENTER
-                        isClickable = enabled
-                        isEnabled = enabled
-                        alpha = if (enabled) 1f else 0.38f
+                        isClickable = actionsEnabled
+                        isEnabled = actionsEnabled
+                        alpha = if (actionsEnabled) 1f else 0.38f
                         setBackgroundResource(selectableItemBackground())
-                        setOnClickListener { if (enabled) onDisable() }
+                        setOnClickListener { if (actionsEnabled) onDisable() }
                     },
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)),
                 )
@@ -2317,8 +2446,8 @@ internal object HostConfigView {
                         activity = activity,
                         text = "启用同步",
                         filled = true,
-                        loading = busy == "enable",
-                        enabled = enabled,
+                        loading = actionBusy == "enable",
+                        enabled = actionsEnabled,
                         onClick = onEnable,
                     ),
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)),
