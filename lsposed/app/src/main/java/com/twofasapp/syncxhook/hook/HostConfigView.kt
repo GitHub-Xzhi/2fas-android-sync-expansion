@@ -183,7 +183,7 @@ internal object HostConfigView {
                 activity = activity,
                 title = "启用云端同步？",
                 body = "本地令牌将与 $account 中的备份合并，并继续使用 2FAS 现有的备份密码和加密方式。",
-                confirm = "启用",
+                confirm = "启用同步",
                 icon = SyncxDrawables.Kind.CloudUpload,
                 onConfirm = { runEnable() },
             ).show()
@@ -210,7 +210,7 @@ internal object HostConfigView {
                 activity = activity,
                 title = "停用云端同步？",
                 body = "远程备份文件会保留，但将停止自动同步。",
-                confirm = "停用",
+                confirm = "停用同步",
                 icon = SyncxDrawables.Kind.CloudOff,
                 onConfirm = { runDisable() },
             ).show()
