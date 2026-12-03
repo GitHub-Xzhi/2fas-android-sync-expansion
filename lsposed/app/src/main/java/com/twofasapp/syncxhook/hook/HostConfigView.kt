@@ -147,14 +147,8 @@ internal object HostConfigView {
             page.header(text = l("状态", "Status"))
             page.status(
                 active = config.isEnabled(if (provider == SyncxProvider.WEBDAV) SyncxProvider.WEBDAV else SyncxProvider.S3),
-                lastSyncMillis = if (provider == SyncxProvider.WEBDAV) {
-                    config.webDavLastSyncMillis
-                } else {
-                    config.s3LastSyncMillis
-                },
                 remote = remoteLabel(),
-                syncStatusName = syncStatusName,
-                syncErrorName = syncErrorName,
+                statusText = statusText(),
             )
 
             page.actions(
@@ -206,16 +200,40 @@ internal object HostConfigView {
             syncStartedAt = SystemClock.uptimeMillis()
             syncStatusName = "Syncing"
             syncErrorName = null
-            render()
+            page.updateStatus(statusText(), active = true)
 
             HostCommands.syncNow(provider) { result ->
                 if (!result.success) {
                     syncStartedAt = 0L
                     syncStatusName = null
-                    render()
+                    page.updateStatus(statusText(), active = true)
                     page.snackbar(t(R.string.syncx_operation_error, result.message.orEmpty()))
                 }
             }
+        }
+
+        private fun statusText(): String {
+            val active = config.isEnabled(provider)
+            return when {
+                !active -> l("未启用", "Inactive")
+                syncStatusName == "Syncing" -> t(R.string.syncx_status_syncing)
+                syncStatusName == "Error" -> {
+                    val detail = syncErrorMessage(syncErrorName)
+                    if (detail == null) {
+                        t(R.string.syncx_status_waiting)
+                    } else {
+                        t(R.string.syncx_status_error, detail)
+                    }
+                }
+                lastSyncMillis() == 0L -> t(R.string.syncx_status_waiting)
+                else -> t(R.string.syncx_status_synced, formatRelative(lastSyncMillis()))
+            }
+        }
+
+        private fun lastSyncMillis(): Long = if (provider == SyncxProvider.WEBDAV) {
+            config.webDavLastSyncMillis
+        } else {
+            config.s3LastSyncMillis
         }
 
         private fun startStatusPolling() {
@@ -229,6 +247,8 @@ internal object HostConfigView {
                     val status = HostRepositoryBridge.cloudSyncStatusName()
                     val error = if (status == "Error") HostRepositoryBridge.cloudSyncStatusErrorName() else null
                     val now = SystemClock.uptimeMillis()
+                    val holdSyncing = status != "Syncing" && syncStartedAt != 0L &&
+                        now - syncStartedAt < 1500
                     val changed = status != syncStatusName || error != syncErrorName
                     val finishing = syncStartedAt != 0L && now - syncStartedAt >= 1500 &&
                         status != "Syncing"
@@ -237,7 +257,7 @@ internal object HostConfigView {
                     when {
                         status == "Syncing" -> Unit
 
-                        syncStartedAt != 0L && now - syncStartedAt < 1500 ->
+                        holdSyncing ->
                             // WorkManager 入队和发布 Syncing 有延迟，给刚点击的按钮一个稳定反馈窗口。
                             Unit
 
@@ -252,10 +272,10 @@ internal object HostConfigView {
                         }
                     }
 
-                    if (changed || refreshed) {
+                    if ((changed || refreshed) && !holdSyncing) {
                         syncStatusName = status
                         syncErrorName = error
-                        render()
+                        page.updateStatus(statusText(), active = config.isEnabled(provider))
                     }
 
                     page.postDelayed(this, 500)
@@ -2161,7 +2181,8 @@ internal object HostConfigView {
 
         init {
             isClickable = true
-            background = backgroundFor(enabled)
+            isEnabled = enabledState && !loadingState
+            background = rippleBackground(enabledState)
 
             label.text = text
             label.apply {
@@ -2209,6 +2230,21 @@ internal object HostConfigView {
                 shape.setStroke(dp(1), if (enabled) Outline else Color.argb(31, 27, 27, 27))
             }
             return shape
+        }
+
+        // M3 Button 的按压波纹被裁在 46dp 胶囊内；禁用时 isEnabled=false，波纹不响应。
+        private fun rippleBackground(enabled: Boolean): RippleDrawable {
+            val mask = GradientDrawable().apply {
+                this.shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(23).toFloat()
+                setColor(Color.WHITE)
+            }
+            val rippleColor = if (filled) {
+                Color.argb(31, 255, 255, 255)
+            } else {
+                Color.argb(31, Color.red(OnSurface), Color.green(OnSurface), Color.blue(OnSurface))
+            }
+            return RippleDrawable(ColorStateList.valueOf(rippleColor), backgroundFor(enabled), mask)
         }
 
         private fun dp(value: Int): Int = TypedValue.applyDimension(
@@ -2518,43 +2554,28 @@ internal object HostConfigView {
             content.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
 
+        private var statusView: TextView? = null
+
         // 状态区：14sp 状态行（生效时 primary）；远程位置 13sp onSurfaceVariant。
         // 文案与 syncx 的 StatusBlock 一致：优先显示 live CloudSyncStatus，其次回退到最近同步时间。
         fun status(
             active: Boolean,
-            lastSyncMillis: Long,
             remote: String,
-            syncStatusName: String? = null,
-            syncErrorName: String? = null,
+            statusText: String,
         ) {
             val column = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(16), 0, dp(16), 0)
             }
 
-            val statusText = when {
-                !active -> l("未启用", "Inactive")
-                syncStatusName == "Syncing" -> t(R.string.syncx_status_syncing)
-                syncStatusName == "Error" -> {
-                    val detail = syncErrorMessage(syncErrorName)
-                    if (detail == null) {
-                        t(R.string.syncx_status_waiting)
-                    } else {
-                        t(R.string.syncx_status_error, detail)
-                    }
-                }
-                lastSyncMillis == 0L -> t(R.string.syncx_status_waiting)
-                else -> t(R.string.syncx_status_synced, formatRelative(lastSyncMillis))
+            val status = TextView(activity).apply {
+                text = statusText
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextColor(if (active) Primary else OnSurfaceVariant)
+                includeFontPadding = false
             }
-
-            column.addView(
-                TextView(activity).apply {
-                    text = statusText
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    setTextColor(if (active) Primary else OnSurfaceVariant)
-                    includeFontPadding = false
-                },
-            )
+            statusView = status
+            column.addView(status)
 
             if (active) {
                 column.addView(
@@ -2569,6 +2590,14 @@ internal object HostConfigView {
             }
 
             content.addView(column, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+
+        // 只更新状态文字，不重建整页：否则点击「立即同步」时按钮会被立刻替换，按压反馈会被打断。
+        fun updateStatus(statusText: String, active: Boolean) {
+            statusView?.let {
+                it.text = statusText
+                it.setTextColor(if (active) Primary else OnSurfaceVariant)
+            }
         }
 
         // 按钮区：与 syncx 的 BackupActionsBlock / ActionsBlock 一致。
