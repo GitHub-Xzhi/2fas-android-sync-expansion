@@ -44,7 +44,7 @@ class MainHook : IXposedHookLoadPackage {
         Log.i(Tag, "Hooks installed")
     }
 
-    private companion object {
+    companion object {
         const val Tag = "SyncxHook"
         const val HostPackage = "com.twofasapp"
     }

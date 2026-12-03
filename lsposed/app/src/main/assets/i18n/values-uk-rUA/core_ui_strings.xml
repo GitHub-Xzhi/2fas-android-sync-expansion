@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="commons__OK">Добре</string>
+  <string name="commons__cancel">Відмінити</string>
+  <string name="commons__close">Закрити</string>
+  <string name="commons__continue">Продовжити</string>
+  <string name="commons__delete">Видалити</string>
+  <string name="commons__done">Готово</string>
+  <string name="commons__error">Помилка</string>
+  <string name="commons__info">Інформація</string>
+  <string name="commons__save">Зберегти</string>
+  <string name="backup__password">Пароль</string>
+  <string name="backup__repeat_password">Повторіть пароль</string>
+  <string name="backup_settings_password_remove_title">Видалити пароль</string>
+  <string name="backup_settings_password_set_title">Встановити пароль</string>
+  <plurals name="past_duration_seconds">
+    <item quantity="one">кілька секунд тому</item>
+    <item quantity="few">кілька секунд тому</item>
+    <item quantity="other">кілька секунд тому</item>
+  </plurals>
+  <plurals name="past_duration_minutes">
+    <item quantity="one">%d хвилину тому</item>
+    <item quantity="few">%d хвилини тому</item>
+    <item quantity="other">%d хвилин тому</item>
+  </plurals>
+  <plurals name="past_duration_hours">
+    <item quantity="one">%d годину тому</item>
+    <item quantity="few">%d години тому</item>
+    <item quantity="other">%d годин тому</item>
+  </plurals>
+  <plurals name="past_duration_days">
+    <item quantity="one">%d день тому</item>
+    <item quantity="few">%d дні тому</item>
+    <item quantity="other">%d днів тому</item>
+  </plurals>
+  <plurals name="past_duration_weeks">
+    <item quantity="one">%d тиждень тому</item>
+    <item quantity="few">%d тижні тому</item>
+    <item quantity="other">%d тижнів тому</item>
+  </plurals>
+  <plurals name="past_duration_months">
+    <item quantity="one">%d місяць тому</item>
+    <item quantity="few">%d місяці тому</item>
+    <item quantity="other">%d місяців тому</item>
+  </plurals>
+</resources>

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="commons__OK">OK</string>
+  <string name="commons__cancel">キャンセル</string>
+  <string name="commons__close">閉じる</string>
+  <string name="commons__continue">続ける</string>
+  <string name="commons__delete">削除</string>
+  <string name="commons__done">完了</string>
+  <string name="commons__error">エラー</string>
+  <string name="commons__info">情報</string>
+  <string name="commons__save">保存</string>
+  <string name="backup__password">パスワード</string>
+  <string name="backup__repeat_password">パスワード再入力</string>
+  <string name="backup_settings_password_remove_title">パスワード削除</string>
+  <string name="backup_settings_password_set_title">パスワードを設定</string>
+  <plurals name="past_duration_seconds">
+    <item quantity="other">ほんの少し前</item>
+  </plurals>
+  <plurals name="past_duration_minutes">
+    <item quantity="other">%d分前</item>
+  </plurals>
+  <plurals name="past_duration_hours">
+    <item quantity="other">%d時間前</item>
+  </plurals>
+  <plurals name="past_duration_days">
+    <item quantity="other">%d日前</item>
+  </plurals>
+  <plurals name="past_duration_weeks">
+    <item quantity="other">%d週間前</item>
+  </plurals>
+  <plurals name="past_duration_months">
+    <item quantity="other">%dか月前</item>
+  </plurals>
+</resources>

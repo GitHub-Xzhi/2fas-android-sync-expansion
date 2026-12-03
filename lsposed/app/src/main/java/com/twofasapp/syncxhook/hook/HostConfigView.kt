@@ -43,7 +43,10 @@ import com.twofasapp.feature.syncx.data.SyncxConfig
 import com.twofasapp.feature.syncx.data.SyncxProvider
 import com.twofasapp.feature.syncx.data.WebDavConfig
 import com.twofasapp.syncxhook.HostState
+import com.twofasapp.syncxhook.R
 import com.twofasapp.syncxhook.config.HookConfigStore
+import com.twofasapp.syncxhook.ui.ModuleResources
+import com.twofasapp.syncxhook.ui.SyncxStrings
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
@@ -53,6 +56,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+
+// 文案优先取模块 APK 内的 syncx 资源（22 种语言），模块路径不可用时回退中/英内置表。
+private fun l(zh: String, en: String): String = SyncxStrings.text(zh, en)
+
+private fun t(id: Int, vararg args: Any): String =
+    if (args.isEmpty()) SyncxStrings.resolve(id) else String.format(SyncxStrings.resolve(id), *args)
 
 // 官方 App 进程内的扩展同步界面。
 // 数值全部取自 syncx 变体与 core/designsystem 源码：
@@ -65,6 +74,7 @@ internal object HostConfigView {
     enum class Provider { WebDav, S3, Settings }
 
     fun show(activity: Activity, provider: Provider) {
+        ModuleResources.ensure(activity)
         when (provider) {
             Provider.WebDav -> ProviderPage(activity, SyncxProvider.WEBDAV).show()
             Provider.S3 -> ProviderPage(activity, SyncxProvider.S3).show()
@@ -98,7 +108,7 @@ internal object HostConfigView {
 
         private val page = Page(
             activity = activity,
-            title = if (provider == SyncxProvider.WEBDAV) "WebDAV 同步" else "S3 同步",
+            title = if (provider == SyncxProvider.WEBDAV) l("WebDAV 同步", "WebDAV Sync") else l("S3 同步", "S3 Sync"),
         )
 
         fun show() {
@@ -109,7 +119,7 @@ internal object HostConfigView {
         private fun render() {
             page.reset()
 
-            val headerText = if (provider == SyncxProvider.WEBDAV) "WebDAV 设置" else "S3 设置"
+            val headerText = if (provider == SyncxProvider.WEBDAV) l("WebDAV 设置", "WebDAV settings") else l("S3 设置", "S3 settings")
             val subtitle = if (provider == SyncxProvider.WEBDAV) {
                 config.webDav.serverUrl.takeIf { it.isNotBlank() }
             } else {
@@ -125,7 +135,7 @@ internal object HostConfigView {
                 onClick = { openEditor() },
             )
 
-            page.header(text = "状态")
+            page.header(text = l("状态", "Status"))
             page.status(
                 active = config.isEnabled(if (provider == SyncxProvider.WEBDAV) SyncxProvider.WEBDAV else SyncxProvider.S3),
                 lastSyncMillis = if (provider == SyncxProvider.WEBDAV) {
@@ -147,7 +157,12 @@ internal object HostConfigView {
                 onDisable = { requestDisable() },
             )
 
-            page.textBlock("凭据仅在本机加密保存；备份数据会在离开设备前由 2FAS 加密。")
+            page.textBlock(
+                l(
+                    "凭据仅在本机加密保存；备份数据会在离开设备前由 2FAS 加密。",
+                    "Credentials are stored encrypted on this device. 2FAS encrypts the backup before it leaves the device.",
+                ),
+            )
         }
 
         // 备份按钮的 busy/enabled 与 syncx 的 BackupActionsBlock 一致：
@@ -161,9 +176,14 @@ internal object HostConfigView {
                 backupBusy = false
                 render()
                 if (result.success) {
-                    page.snackbar("${result.fileName.orEmpty()} 已上传到云端。")
+                    page.snackbar(
+                        l(
+                            "${result.fileName.orEmpty()} 已上传到云端。",
+                            "${result.fileName.orEmpty()} was uploaded to the cloud.",
+                        ),
+                    )
                 } else {
-                    page.snackbar("原因：${result.message.orEmpty()}")
+                    page.snackbar(t(R.string.syncx_operation_error, result.message.orEmpty()))
                 }
             }
         }
@@ -172,7 +192,7 @@ internal object HostConfigView {
         private fun runSync() {
             HostCommands.syncNow(provider) { result ->
                 if (!result.success) {
-                    page.snackbar("原因：${result.message.orEmpty()}")
+                    page.snackbar(t(R.string.syncx_operation_error, result.message.orEmpty()))
                 }
             }
         }
@@ -182,9 +202,12 @@ internal object HostConfigView {
             val account = config.accountLabel(provider)
             ConfirmDialog(
                 activity = activity,
-                title = "启用云端同步？",
-                body = "本地令牌将与 $account 中的备份合并，并继续使用 2FAS 现有的备份密码和加密方式。",
-                confirm = "启用同步",
+                title = l("启用云端同步？", "Enable cloud sync?"),
+                body = l(
+                    "本地令牌将与 $account 中的备份合并，并继续使用 2FAS 现有的备份密码和加密方式。",
+                    "Local services will be merged with the backup at $account. The existing 2FAS backup password and encryption are reused.",
+                ),
+                confirm = l("启用同步", "Enable sync"),
                 icon = SyncxDrawables.Kind.CloudUpload,
                 onConfirm = { runEnable() },
             ).show()
@@ -200,7 +223,10 @@ internal object HostConfigView {
                 config = store.refresh()
                 render()
                 if (!result.success) {
-                    infoDialog(title = "错误", body = "无法保存 WebDAV/S3 配置。")
+                    infoDialog(
+                        title = l("错误", "Error"),
+                        body = l("无法保存 WebDAV/S3 配置。", "Unable to save the WebDAV/S3 configuration."),
+                    )
                 }
             }
         }
@@ -209,9 +235,12 @@ internal object HostConfigView {
             if (actionBusy != null) return
             ConfirmDialog(
                 activity = activity,
-                title = "停用云端同步？",
-                body = "远程备份文件会保留，但将停止自动同步。",
-                confirm = "停用同步",
+                title = l("停用云端同步？", "Disable cloud sync?"),
+                body = l(
+                    "远程备份文件会保留，但将停止自动同步。",
+                    "The remote backup file remains. Automatic syncing stops.",
+                ),
+                confirm = l("停用同步", "Disable sync"),
                 icon = SyncxDrawables.Kind.CloudOff,
                 onConfirm = { runDisable() },
             ).show()
@@ -227,7 +256,10 @@ internal object HostConfigView {
                 config = store.refresh()
                 render()
                 if (!result.success) {
-                    infoDialog(title = "错误", body = "无法保存 WebDAV/S3 配置。")
+                    infoDialog(
+                        title = l("错误", "Error"),
+                        body = l("无法保存 WebDAV/S3 配置。", "Unable to save the WebDAV/S3 configuration."),
+                    )
                 }
             }
         }
@@ -251,7 +283,7 @@ internal object HostConfigView {
                 activity = activity,
                 title = title,
                 body = body,
-                confirm = "确定",
+                confirm = l("确定", "OK"),
                 cancel = null,
                 onConfirm = {},
             ).show()
@@ -279,7 +311,7 @@ internal object HostConfigView {
                     .joinToString("/")
             }
             val name = if (provider == SyncxProvider.WEBDAV) "WebDAV" else "S3"
-            return "远程位置： $name · $path"
+            return t(R.string.syncx_remote_label, "$name · $path")
         }
 
         private fun openEditor() {
@@ -287,7 +319,12 @@ internal object HostConfigView {
                 config = updated
                 runCatching { runBlocking { store.save(updated) } }
                     .onSuccess { render() }
-                    .onFailure { infoDialog(title = "错误", body = "无法保存 WebDAV/S3 配置。") }
+                    .onFailure {
+                        infoDialog(
+                            title = l("错误", "Error"),
+                            body = l("无法保存 WebDAV/S3 配置。", "Unable to save the WebDAV/S3 configuration."),
+                        )
+                    }
             }.show()
         }
     }
@@ -297,7 +334,7 @@ internal object HostConfigView {
     private class SettingsPage(private val activity: Activity) {
         private val store = configStore(activity)
         private var config: SyncxConfig = store.refresh()
-        private val page = Page(activity, title = "同步设置")
+        private val page = Page(activity, title = l("同步设置", "Sync settings"))
         private var encrypted = false
         private var hasPassword = false
 
@@ -322,20 +359,20 @@ internal object HostConfigView {
             if (encrypted || hasPassword) {
                 page.entry(
                     icon = SyncxDrawables.Kind.LockOpen,
-                    title = "删除密码",
-                    subtitle = "删除备份文件的密码。",
+                    title = l("删除密码", "Remove password"),
+                    subtitle = l("删除备份文件的密码。", "Remove the password for your backup file."),
                     onClick = { requestRemovePassword() },
                 )
             } else {
                 page.entry(
                     icon = SyncxDrawables.Kind.Lock,
-                    title = "设置密码",
-                    subtitle = "使用自定义密码保护备份文件。",
+                    title = l("设置密码", "Set password"),
+                    subtitle = l("使用自定义密码保护备份文件。", "Secure the backup file with a custom password."),
                     onClick = { requestSetPassword() },
                 )
             }
 
-            page.header(text = "信息", first = true)
+            page.header(text = l("信息", "Info"), first = true)
             page.table(
                 rows = listOf(
                     Triple("WebDAV", config.webDavEnabled, config.webDavLastSyncMillis),
@@ -348,17 +385,20 @@ internal object HostConfigView {
             lateinit var dialog: PasswordPromptDialog
             dialog = PasswordPromptDialog(
                 activity = activity,
-                title = "设置密码",
-                body = "使用自定义密码保护备份文件。",
+                title = l("设置密码", "Set password"),
+                body = l(
+                    "使用自定义密码保护备份文件。",
+                    "Secure the backup file with a custom password.",
+                ),
                 confirmRequired = true,
-                positive = "保存",
+                positive = l("保存", "Save"),
             ) { password ->
                 HostCommands.setBackupPassword(password) { result ->
                     if (result.success) {
                         dialog.dismiss()
                         refreshCredential()
                     } else {
-                        dialog.showError("原因：${result.message.orEmpty()}")
+                        dialog.showError(t(R.string.syncx_operation_error, result.message.orEmpty()))
                     }
                 }
             }
@@ -369,17 +409,20 @@ internal object HostConfigView {
             lateinit var dialog: PasswordPromptDialog
             dialog = PasswordPromptDialog(
                 activity = activity,
-                title = "删除密码",
-                body = "删除备份文件的密码。",
+                title = l("删除密码", "Remove password"),
+                body = l(
+                    "删除备份文件的密码。",
+                    "Remove the password for your backup file.",
+                ),
                 confirmRequired = false,
-                positive = "继续",
+                positive = l("继续", "Continue"),
             ) { password ->
                 HostCommands.removeBackupPassword(password) { result ->
                     if (result.success) {
                         dialog.dismiss()
                         refreshCredential()
                     } else {
-                        dialog.showError(result.message ?: "删除密码失败")
+                        dialog.showError(result.message ?: l("删除密码失败", "Failed to remove password"))
                     }
                 }
             }
@@ -452,25 +495,28 @@ internal object HostConfigView {
 
             if (provider == SyncxProvider.WEBDAV) {
                 urlField = addField(
-                    label = "服务器地址",
+                    label = l("服务器地址", "Server URL"),
                     value = webDav.serverUrl,
                     placeholder = "https://dav.example.com/remote.php/dav/files/user",
                 )
                 gap(12)
-                userField = addField("用户名", webDav.username)
+                userField = addField(l("用户名", "Username"), webDav.username)
                 gap(12)
-                passwordField = addField("密码 / 应用密码", webDav.password, secret = true)
+                passwordField = addField(l("密码 / 应用密码", "Password / app password"), webDav.password, secret = true)
                 gap(12)
-                directoryField = addField("远程目录", webDav.directory)
+                directoryField = addField(l("远程目录", "Remote directory"), webDav.directory)
                 gap(8)
-                note("请填写目录地址，而不是备份文件地址。")
+                note(l("请填写目录地址，而不是备份文件地址。", "Enter the folder URL, not the backup file URL."))
 
                 contentColumn.addView(form, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
                 httpsSwitch = addOptionSwitch(
                     icon = SyncxDrawables.Kind.Security,
-                    title = "使用 HTTPS",
-                    subtitle = "关闭后允许 HTTP 端点。仅请在可信网络中使用。",
+                    title = l("使用 HTTPS", "Use HTTPS"),
+                    subtitle = l(
+                        "关闭后允许 HTTP 端点。仅请在可信网络中使用。",
+                        "Turn off to allow HTTP endpoints. Only use this on trusted networks.",
+                    ),
                     checked = webDav.useHttps,
                     onChange = { enabled ->
                         // 与 syncx 的 toggleWebDavHttps 一致：开关切换时直接把 scheme 写进地址栏。
@@ -484,38 +530,46 @@ internal object HostConfigView {
                     },
                 )
 
-                textBlock("地址未填写 http:// 或 https:// 时，会按此开关自动补全。")
+                textBlock(
+                    l(
+                        "地址未填写 http:// 或 https:// 时，会按此开关自动补全。",
+                        "If you omit http:// or https://, the app adds it according to this switch.",
+                    ),
+                )
             } else {
                 endpointField = addField(
-                    label = "服务端点",
+                    label = l("服务端点", "Endpoint"),
                     value = s3.endpoint,
                     placeholder = "https://s3.us-east-1.amazonaws.com",
                 )
                 gap(8)
-                note("请填写不包含存储桶名称的服务端点。")
+                note(l("请填写不包含存储桶名称的服务端点。", "Enter the service endpoint without the bucket name."))
                 gap(12)
 
-                regionField = addField("区域", s3.region, placeholder = "us-east-1 / auto")
+                regionField = addField(l("区域", "Region"), s3.region, placeholder = "us-east-1 / auto")
                 gap(8)
-                note("Cloudflare R2 请填写 auto。")
+                note(l("Cloudflare R2 请填写 auto。", "Use auto for Cloudflare R2."))
                 gap(12)
 
-                bucketField = addField("存储桶", s3.bucket)
+                bucketField = addField(l("存储桶", "Bucket"), s3.bucket)
                 gap(12)
-                prefixField = addField("路径前缀", s3.prefix)
+                prefixField = addField(l("路径前缀", "Path prefix"), s3.prefix)
                 gap(12)
                 accessKeyField = addField("Access Key", s3.accessKey)
                 gap(12)
                 secretKeyField = addField("Secret Key", s3.secretKey, secret = true)
                 gap(12)
-                sessionTokenField = addField("会话令牌（可选）", s3.sessionToken, secret = true)
+                sessionTokenField = addField(l("会话令牌（可选）", "Session token (optional)"), s3.sessionToken, secret = true)
 
                 contentColumn.addView(form, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
                 httpsSwitch = addOptionSwitch(
                     icon = SyncxDrawables.Kind.Security,
-                    title = "使用 HTTPS",
-                    subtitle = "关闭后允许 HTTP 端点。仅请在可信网络中使用。",
+                    title = l("使用 HTTPS", "Use HTTPS"),
+                    subtitle = l(
+                        "关闭后允许 HTTP 端点。仅请在可信网络中使用。",
+                        "Turn off to allow HTTP endpoints. Only use this on trusted networks.",
+                    ),
                     checked = s3.useHttps,
                     onChange = { enabled ->
                         val current = endpointField?.edit?.text?.toString().orEmpty()
@@ -529,8 +583,11 @@ internal object HostConfigView {
                 )
                 pathStyleSwitch = addOptionSwitch(
                     icon = SyncxDrawables.Kind.Gear,
-                    title = "路径式访问",
-                    subtitle = "MinIO、R2 及多数自建服务需要开启。",
+                    title = l("路径式访问", "Path-style access"),
+                    subtitle = l(
+                        "MinIO、R2 及多数自建服务需要开启。",
+                        "Enable for MinIO, R2, and most self-hosted services.",
+                    ),
                     checked = s3.pathStyle,
                     onChange = { s3 = s3.copy(pathStyle = it) },
                 )
@@ -582,7 +639,7 @@ internal object HostConfigView {
 
             card.addView(
                 TextView(activity).apply {
-                    text = if (provider == SyncxProvider.WEBDAV) "WebDAV 设置" else "S3 设置"
+                    text = if (provider == SyncxProvider.WEBDAV) l("WebDAV 设置", "WebDAV settings") else l("S3 设置", "S3 settings")
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
                     setTextColor(OnSurface)
                     typeface = SemiBold
@@ -638,9 +695,9 @@ internal object HostConfigView {
                 setPadding(dp(16), dp(8), dp(16), dp(8))
             }
 
-            cancelButton = DialogTextButton(activity, "取消") { dismiss() }
-            testButton = DialogTextButton(activity, "测试连接") { testConnection() }
-            saveButton = DialogTextButton(activity, "保存") { save() }
+            cancelButton = DialogTextButton(activity, l("取消", "Cancel")) { dismiss() }
+            testButton = DialogTextButton(activity, l("测试连接", "Test connection")) { testConnection() }
+            saveButton = DialogTextButton(activity, l("保存", "Save")) { save() }
 
             actions.addView(cancelButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)))
             actions.addView(testButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)))
@@ -862,12 +919,12 @@ internal object HostConfigView {
         }
 
         private fun describeError(error: CloudStoreError?): String = when (error) {
-            CloudStoreError.AuthFailure -> "身份验证失败，请检查凭据。"
-            CloudStoreError.NotFound -> "未找到远程路径或存储桶。"
-            CloudStoreError.NetworkUnavailable -> "网络不可用，请检查端点和网络连接。"
-            CloudStoreError.HttpApiFailure -> "服务器返回错误。"
-            CloudStoreError.Configuration -> "配置不完整或无效。"
-            CloudStoreError.Unknown, null -> "未知错误。"
+            CloudStoreError.AuthFailure -> l("身份验证失败，请检查凭据。", "Authentication failed. Check the credentials.")
+            CloudStoreError.NotFound -> l("未找到远程路径或存储桶。", "The remote path or bucket was not found.")
+            CloudStoreError.NetworkUnavailable -> l("网络不可用，请检查端点和网络连接。", "Network unavailable. Check the endpoint and connection.")
+            CloudStoreError.HttpApiFailure -> l("服务器返回错误。", "The server returned an error.")
+            CloudStoreError.Configuration -> l("配置不完整或无效。", "The configuration is incomplete or invalid.")
+            CloudStoreError.Unknown, null -> l("未知错误。", "Unknown error.")
         }
 
         private fun currentWebDav(): WebDavConfig = webDav.copy(
@@ -899,23 +956,29 @@ internal object HostConfigView {
         // 与 syncx 的 validatedConfig 一致：第一条错误写进对应字段的 supportingText，
         // 不弹 Toast，也不关闭弹窗。
         private fun validatedConfig(): SyncxConfig? {
+            val urlLabel = l("服务器地址", "Server URL")
+            val endpointLabel = l("服务端点", "Endpoint")
+            val httpDisabled = l(
+                "HTTP 已禁用。请关闭 HTTPS 开关，或改用 HTTPS 地址。",
+                "HTTP is disabled. Turn off the HTTPS switch or use an HTTPS URL.",
+            )
             if (provider == SyncxProvider.WEBDAV) {
                 val current = currentWebDav()
                 val normalized = normalizeScheme(current.serverUrl, current.useHttps)
                 if (normalized == null) {
                     val explicitHttp = current.serverUrl.trim().startsWith("http://", ignoreCase = true)
                     showFieldError(
-                        "服务器地址",
+                        urlLabel,
                         if (explicitHttp && current.useHttps) {
-                            "HTTP 已禁用。请关闭 HTTPS 开关，或改用 HTTPS 地址。"
+                            httpDisabled
                         } else {
-                            "请输入有效的 HTTPS 地址。"
+                            l("请输入有效的 HTTPS 地址。", "Enter a valid HTTPS URL.")
                         },
                     )
                     return null
                 }
                 if (!isUsableUrl(normalized)) {
-                    showFieldError("服务器地址", "请输入有效的 HTTPS 地址。")
+                    showFieldError(urlLabel, l("请输入有效的 HTTPS 地址。", "Enter a valid HTTPS URL."))
                     return null
                 }
                 clearFieldErrors()
@@ -927,33 +990,36 @@ internal object HostConfigView {
             if (normalized == null) {
                 val explicitHttp = current.endpoint.trim().startsWith("http://", ignoreCase = true)
                 showFieldError(
-                    "服务端点",
+                    endpointLabel,
                     if (explicitHttp && current.useHttps) {
-                        "HTTP 已禁用。请关闭 HTTPS 开关，或改用 HTTPS 地址。"
+                        httpDisabled
                     } else {
-                        "请输入有效的 HTTPS 端点。"
+                        l("请输入有效的 HTTPS 端点。", "Enter a valid HTTPS endpoint.")
                     },
                 )
                 return null
             }
             if (!isUsableUrl(normalized)) {
-                showFieldError("服务端点", "请输入有效的 HTTPS 端点。")
+                showFieldError(endpointLabel, l("请输入有效的 HTTPS 端点。", "Enter a valid HTTPS endpoint."))
                 return null
             }
             if (current.region.isEmpty()) {
-                showFieldError("区域", "请输入 S3 区域。")
+                showFieldError(l("区域", "Region"), l("请输入 S3 区域。", "Enter the S3 region."))
                 return null
             }
             if (current.bucket.isEmpty() || current.bucket.contains('/')) {
-                showFieldError("存储桶", "请输入不含斜杠的有效存储桶名称。")
+                showFieldError(
+                    l("存储桶", "Bucket"),
+                    l("请输入不含斜杠的有效存储桶名称。", "Enter a valid bucket name without slashes."),
+                )
                 return null
             }
             if (current.accessKey.isEmpty()) {
-                showFieldError("Access Key", "请输入 Access Key。")
+                showFieldError("Access Key", l("请输入 Access Key。", "Enter the access key."))
                 return null
             }
             if (current.secretKey.isEmpty()) {
-                showFieldError("Secret Key", "请输入 Secret Key。")
+                showFieldError("Secret Key", l("请输入 Secret Key。", "Enter the secret key."))
                 return null
             }
             clearFieldErrors()
@@ -991,9 +1057,20 @@ internal object HostConfigView {
                 activity.runOnUiThread {
                     updateActionsState()
                     if (result.success) {
-                        showTestResult(true, "连接成功，已验证写入和删除权限。")
+                        showTestResult(
+                            true,
+                            l(
+                                "连接成功，已验证写入和删除权限。",
+                                "Connection successful. Write and delete permissions verified.",
+                            ),
+                        )
                     } else {
-                        showTestResult(false, "连接失败：${describeError(result.error)}")
+                        val failed = l(
+                            "连接失败：${describeError(result.error)}",
+                            "Connection failed: ${describeError(result.error)}",
+                        )
+                        val detail = result.detail?.takeIf { it.isNotBlank() }
+                        showTestResult(false, if (detail == null) failed else "$failed\n$detail")
                     }
                 }
             }.start()
@@ -1063,7 +1140,7 @@ internal object HostConfigView {
         private val title: String,
         private val body: String,
         private val confirm: String,
-        private val cancel: String? = "取消",
+        private val cancel: String? = l("取消", "Cancel"),
         private val icon: SyncxDrawables.Kind? = null,
         private val onConfirm: () -> Unit,
     ) {
@@ -1221,7 +1298,7 @@ internal object HostConfigView {
 
             card.addView(
                 TextView(activity).apply {
-                    text = "云端文件管理"
+                    text = l("云端文件管理", "Cloud file management")
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
                     setTextColor(OnSurface)
                     typeface = SemiBold
@@ -1244,7 +1321,10 @@ internal object HostConfigView {
 
             header.addView(
                 TextView(activity).apply {
-                    text = "时间戳快照可以删除，当前同步文件受保护。"
+                    text = l(
+                        "时间戳快照可以删除，当前同步文件受保护。",
+                        "Snapshots can be deleted. The current sync file is protected.",
+                    )
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                     setTextColor(OnSurfaceVariant)
                     includeFontPadding = false
@@ -1300,7 +1380,7 @@ internal object HostConfigView {
                 setPadding(0, dp(8), 0, 0)
             }
             actions.addView(
-                DialogTextButton(activity, "确定") { dismiss() },
+                DialogTextButton(activity, l("确定", "OK")) { dismiss() },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)),
             )
             actions.addView(View(activity), LinearLayout.LayoutParams(dp(16), dp(1)))
@@ -1326,7 +1406,7 @@ internal object HostConfigView {
             state.visibility = View.VISIBLE
             state.setTextColor(OnSurfaceVariant)
             state.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            state.text = "加载中…"
+            state.text = l("加载中…", "Loading…")
             listScroll?.visibility = View.GONE
             refreshUi()
 
@@ -1351,7 +1431,7 @@ internal object HostConfigView {
                     listScroll?.visibility = View.GONE
                     state.visibility = View.VISIBLE
                     state.setTextColor(ErrorColor)
-                    state.text = "原因：${describeCloudError(result.error)}"
+                    state.text = t(R.string.syncx_operation_error, describeCloudError(result.error))
                     result.detail?.takeIf { it.isNotBlank() }?.let {
                         state.append("\n$it")
                     }
@@ -1363,7 +1443,7 @@ internal object HostConfigView {
                         listScroll?.visibility = View.GONE
                         state.visibility = View.VISIBLE
                         state.setTextColor(OnSurfaceVariant)
-                        state.text = "未找到备份文件。"
+                        state.text = l("未找到备份文件。", "No backup files found.")
                         state.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                         return
                     }
@@ -1410,7 +1490,7 @@ internal object HostConfigView {
             if (active) {
                 info.addView(
                     TextView(activity).apply {
-                        text = "当前同步文件"
+                        text = l("当前同步文件", "Current sync file")
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                         setTextColor(Primary)
                         includeFontPadding = false
@@ -1480,9 +1560,9 @@ internal object HostConfigView {
         private fun requestDelete(fileName: String) {
             ConfirmDialog(
                 activity = activity,
-                title = "删除备份文件？",
-                body = "确定从云端删除 $fileName？此操作无法撤销。",
-                confirm = "删除",
+                title = l("删除备份文件？", "Delete backup file?"),
+                body = t(R.string.syncx_cloud_file_delete_body, fileName),
+                confirm = l("删除", "Delete"),
                 icon = SyncxDrawables.Kind.DeleteForever,
                 onConfirm = { performDelete(fileName) },
             ).show()
@@ -1497,9 +1577,9 @@ internal object HostConfigView {
                 dismiss()
                 if (result.success) {
                     onChanged()
-                    onMessage("$fileName 已从云端删除。")
+                    onMessage(t(R.string.syncx_delete_success_body, fileName))
                 } else {
-                    onMessage("原因：${result.message.orEmpty()}")
+                    onMessage(t(R.string.syncx_operation_error, result.message.orEmpty()))
                 }
             }
         }
@@ -1507,9 +1587,9 @@ internal object HostConfigView {
         private fun requestRestore(fileName: String) {
             ConfirmDialog(
                 activity = activity,
-                title = "恢复备份？",
-                body = "将用 $fileName 的内容完全覆盖本地令牌。本地中不在此备份内的令牌会被永久删除。",
-                confirm = "恢复",
+                title = l("恢复备份？", "Restore backup?"),
+                body = t(R.string.syncx_cloud_file_restore_body, fileName),
+                confirm = l("恢复", "Restore"),
                 icon = SyncxDrawables.Kind.CloudUpload,
                 onConfirm = { performRestore(fileName) },
             ).show()
@@ -1524,9 +1604,9 @@ internal object HostConfigView {
                 dismiss()
                 if (result.success) {
                     onChanged()
-                    onMessage("本地令牌已替换为 $fileName 的内容。")
+                    onMessage(t(R.string.syncx_restore_success_body, fileName))
                 } else {
-                    onMessage("原因：${result.message.orEmpty()}")
+                    onMessage(t(R.string.syncx_operation_error, result.message.orEmpty()))
                 }
             }
         }
@@ -1573,8 +1653,8 @@ internal object HostConfigView {
         private val onPositive: (String) -> Unit,
     ) {
         private val dialog = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
-        private val password = OutlinedField(activity, "密码", "", null, secret = true)
-        private val confirm = OutlinedField(activity, "重复密码", "", null, secret = true)
+        private val password = OutlinedField(activity, l("密码", "Password"), "", null, secret = true)
+        private val confirm = OutlinedField(activity, l("重复密码", "Repeat password"), "", null, secret = true)
         private val error = TextView(activity)
         private var positiveButton: DialogTextButton? = null
 
@@ -1648,7 +1728,7 @@ internal object HostConfigView {
                 setPadding(0, dp(8), 0, 0)
             }
             actions.addView(
-                DialogTextButton(activity, "取消") { dismiss() },
+                DialogTextButton(activity, l("取消", "Cancel")) { dismiss() },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)),
             )
             actions.addView(View(activity), LinearLayout.LayoutParams(dp(8), dp(1)))
@@ -1711,12 +1791,12 @@ internal object HostConfigView {
     }
 
     private fun describeCloudError(error: CloudStoreError): String = when (error) {
-        CloudStoreError.AuthFailure -> "身份验证失败，请检查凭据。"
-        CloudStoreError.NotFound -> "未找到远程路径或存储桶。"
-        CloudStoreError.NetworkUnavailable -> "网络不可用，请检查端点和网络连接。"
-        CloudStoreError.HttpApiFailure -> "服务器返回错误。"
-        CloudStoreError.Configuration -> "配置不完整或无效。"
-        CloudStoreError.Unknown -> "未知错误。"
+        CloudStoreError.AuthFailure -> l("身份验证失败，请检查凭据。", "Authentication failed. Check the credentials.")
+        CloudStoreError.NotFound -> l("未找到远程路径或存储桶。", "The remote path or bucket was not found.")
+        CloudStoreError.NetworkUnavailable -> l("网络不可用，请检查端点和网络连接。", "Network unavailable. Check the endpoint and connection.")
+        CloudStoreError.HttpApiFailure -> l("服务器返回错误。", "The server returned an error.")
+        CloudStoreError.Configuration -> l("配置不完整或无效。", "The configuration is incomplete or invalid.")
+        CloudStoreError.Unknown -> l("未知错误。", "Unknown error.")
     }
 
     private fun formatFileSize(bytes: Long): String {
@@ -2069,7 +2149,7 @@ internal object HostConfigView {
 
         init {
             isClickable = true
-            contentDescription = "开关"
+            contentDescription = l("开关", "Switch")
             setOnClickListener {
                 setChecked(checkedState.not(), animate = true)
                 onToggle?.invoke(checkedState)
@@ -2354,7 +2434,11 @@ internal object HostConfigView {
 
             column.addView(
                 TextView(activity).apply {
-                    text = if (active) "上次同步： ${formatRelative(lastSyncMillis)}" else "未启用"
+                    text = if (active) {
+                        t(R.string.syncx_status_synced, formatRelative(lastSyncMillis))
+                    } else {
+                        l("未启用", "Inactive")
+                    }
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                     setTextColor(if (active) Primary else OnSurfaceVariant)
                     includeFontPadding = false
@@ -2405,7 +2489,7 @@ internal object HostConfigView {
                 row.addView(
                     PillButton(
                         activity = activity,
-                        text = "立即备份",
+                        text = l("立即备份", "Back up now"),
                         filled = false,
                         loading = backupBusy,
                         enabled = backupEnabled,
@@ -2420,7 +2504,7 @@ internal object HostConfigView {
                 row.addView(
                     PillButton(
                         activity = activity,
-                        text = "立即同步",
+                        text = l("立即同步", "Sync now"),
                         filled = false,
                         loading = false,
                         enabled = backupEnabled,
@@ -2433,7 +2517,7 @@ internal object HostConfigView {
                 block.addView(
                     PillButton(
                         activity = activity,
-                        text = "立即备份",
+                        text = l("立即备份", "Back up now"),
                         filled = false,
                         loading = backupBusy,
                         enabled = backupEnabled,
@@ -2446,7 +2530,7 @@ internal object HostConfigView {
             block.addView(
                 PillButton(
                     activity = activity,
-                    text = "云端文件管理",
+                    text = l("云端文件管理", "Cloud file management"),
                     filled = false,
                     loading = false,
                     enabled = backupEnabled,
@@ -2466,7 +2550,7 @@ internal object HostConfigView {
             if (active) {
                 actionBlock.addView(
                     TextView(activity).apply {
-                        text = "停用同步"
+                        text = l("停用同步", "Disable sync")
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                         setTextColor(Primary)
                         typeface = Medium
@@ -2483,7 +2567,7 @@ internal object HostConfigView {
                 actionBlock.addView(
                     PillButton(
                         activity = activity,
-                        text = "启用同步",
+                        text = l("启用同步", "Enable sync"),
                         filled = true,
                         loading = actionBusy == "enable",
                         enabled = actionsEnabled,
@@ -2520,13 +2604,21 @@ internal object HostConfigView {
                 }
             }
 
-            card.addView(tableRow("存储协议", "状态", "最近一次同步", header = true, 12))
+            card.addView(
+                tableRow(
+                    l("存储协议", "Storage protocol"),
+                    l("状态", "Status"),
+                    l("最近一次同步", "Last sync"),
+                    header = true,
+                    12,
+                ),
+            )
             card.addView(divider())
             rows.forEachIndexed { index, row ->
                 card.addView(
                     tableRow(
                         protocol = row.first,
-                        status = if (row.second) "已启用" else "未启用",
+                        status = if (row.second) t(R.string.syncx_status_active) else t(R.string.syncx_status_inactive),
                         lastSync = if (row.third == 0L) "—" else formatRelative(row.third),
                         header = false,
                         vPad = 14,
@@ -2639,26 +2731,30 @@ internal object HostConfigView {
     // 相对时间：与 MdtLocale.formatDuration 的展示口径一致。
     private fun formatRelative(millis: Long): String {
         if (millis <= 0L) {
-            return "等待首次同步"
+            return SyncxStrings.resolve(R.string.syncx_status_waiting)
         }
 
         val diff = System.currentTimeMillis() - millis
         if (diff < TimeUnit.MINUTES.toMillis(1)) {
-            return "刚刚"
+            return SyncxStrings.getQuantity(R.plurals.past_duration_seconds, 1)
+                ?: l("刚刚", "Just now")
         }
 
         val minutes = TimeUnit.MILLISECONDS.toMinutes(diff)
         if (minutes < 60) {
-            return "$minutes 分钟前"
+            return SyncxStrings.getQuantity(R.plurals.past_duration_minutes, minutes.toInt())
+                ?: "$minutes 分钟前"
         }
 
         val hours = TimeUnit.MILLISECONDS.toHours(diff)
         if (hours < 24) {
-            return "$hours 小时前"
+            return SyncxStrings.getQuantity(R.plurals.past_duration_hours, hours.toInt())
+                ?: "$hours 小时前"
         }
 
         val days = TimeUnit.MILLISECONDS.toDays(diff)
-        return "$days 天前"
+        return SyncxStrings.getQuantity(R.plurals.past_duration_days, days.toInt())
+            ?: "$days 天前"
     }
 
     private val Primary = Color.parseColor("#ED1C24")

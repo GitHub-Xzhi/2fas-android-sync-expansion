@@ -1,91 +1,72 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">2FAS SyncX Hook</string>
-
-    <!-- 注入官方备份页的入口文案（与主仓库 i18n/syncx.json 保持一致） -->
-    <string name="syncx_entry_header">其他同步方式</string>
-    <string name="syncx_entry_webdav_title">WebDAV 同步</string>
-    <string name="syncx_entry_s3_title">S3 同步</string>
-    <string name="syncx_backup_entry_subtitle">将加密备份同步到你自己的存储</string>
-    <string name="syncx_settings_title">同步设置</string>
-
-    <!-- 模块 App 首页 -->
-    <string name="hook_note">LSPosed 模块已安装。请在 LSPosed 管理器中勾选本模块并重启，随后在官方 2FAS 的备份页即可看到扩展同步入口。</string>
-    <string name="hook_provider_webdav">WebDAV 同步</string>
-    <string name="hook_provider_s3">S3 同步</string>
-    <string name="hook_provider_webdav_desc">Nextcloud、群晖、Alist 或任何标准 WebDAV 服务</string>
-    <string name="hook_provider_s3_desc">AWS S3、MinIO、Cloudflare R2 或任何兼容 S3 的存储</string>
-
-    <!-- 通用 -->
-    <string name="syncx_back">返回</string>
-    <string name="syncx_enable">启用同步</string>
-    <string name="syncx_status">状态</string>
-    <string name="syncx_status_enabled">已启用</string>
-    <string name="syncx_status_disabled">未启用</string>
-    <string name="syncx_status_active">生效中</string>
-    <string name="syncx_last_sync">最后同步</string>
-    <string name="syncx_never">从未</string>
-    <string name="syncx_test_connection">测试连接</string>
-    <string name="syncx_save">保存</string>
-    <string name="syncx_save_failed">保存失败</string>
-    <string name="syncx_testing">测试中…</string>
-    <string name="syncx_test_success">连接测试成功</string>
-    <string name="syncx_test_failed">连接测试失败</string>
-
-    <!-- 配置表单 -->
-    <string name="syncx_field_server_url">服务器地址</string>
-    <string name="syncx_field_username">用户名</string>
-    <string name="syncx_field_password">密码</string>
-    <string name="syncx_field_directory">目录</string>
-    <string name="syncx_field_use_https">使用 HTTPS</string>
-    <string name="syncx_field_endpoint">Endpoint</string>
-    <string name="syncx_field_region">Region</string>
-    <string name="syncx_field_bucket">Bucket</string>
-    <string name="syncx_field_prefix">前缀</string>
-    <string name="syncx_field_access_key">Access Key</string>
-    <string name="syncx_field_secret_key">Secret Key</string>
-    <string name="syncx_field_session_token">Session Token（可选）</string>
-    <string name="syncx_field_path_style">Path style</string>
-
-    <!-- 启用/停用确认 -->
-    <string name="syncx_enable_confirm_title">启用扩展同步</string>
-    <string name="syncx_enable_confirm_msg">云端账号将显示为：\n%s</string>
-    <string name="syncx_disable_confirm_title">停用同步</string>
-    <string name="syncx_disable_confirm_msg">停用后不会删除云端文件。</string>
-    <string name="syncx_confirm">确认</string>
-    <string name="syncx_cancel">取消</string>
-
-    <!-- 同步设置 -->
-    <string name="syncx_account">同步账号</string>
-    <string name="syncx_not_configured">未配置</string>
-    <string name="syncx_sync_now">立即同步</string>
-    <string name="syncx_cmd_sent">命令已发送</string>
-    <string name="syncx_sync_status_label">同步状态</string>
-    <string name="syncx_sync_status_syncing">同步中</string>
-    <string name="syncx_sync_status_synced">已同步</string>
-    <string name="syncx_sync_status_error">同步出错</string>
-    <string name="syncx_sync_status_default">空闲</string>
-    <string name="syncx_encrypted">已加密</string>
-    <string name="syncx_plain">未加密</string>
-    <string name="syncx_password_title">备份密码</string>
-    <string name="syncx_password_hint">备份未加密时留空</string>
-    <string name="syncx_wipe">删除云端备份</string>
-    <string name="syncx_wipe_confirm_title">删除扩展同步的云端备份</string>
-    <string name="syncx_wipe_confirm_msg">删除 WebDAV/S3 云端备份？此操作不会影响 Google Drive。</string>
-    <string name="syncx_wipe_done">已删除</string>
-
-    <!-- 校验错误 -->
-    <string name="syncx_err_webdav_url">服务器地址无效</string>
-    <string name="syncx_err_webdav_http">启用 HTTPS 时不能使用 http:// 地址</string>
-    <string name="syncx_err_s3_endpoint">Endpoint 无效</string>
-    <string name="syncx_err_s3_http">启用 HTTPS 时不能使用 http:// endpoint</string>
-    <string name="syncx_err_s3_region">Region 不能为空</string>
-    <string name="syncx_err_s3_bucket">Bucket 不能为空且不能包含 /</string>
-    <string name="syncx_err_s3_access_key">Access Key 不能为空</string>
-    <string name="syncx_err_s3_secret_key">Secret Key 不能为空</string>
-    <string name="syncx_err_configuration">配置无效</string>
-    <string name="syncx_err_auth">认证失败</string>
-    <string name="syncx_err_network">网络不可用</string>
-    <string name="syncx_err_http">服务器错误</string>
-    <string name="syncx_err_unknown">未知错误</string>
+  <string name="app_name">2FAS SyncX Hook</string>
+  <!-- 注入官方备份页的入口文案（与主仓库 i18n/syncx.json 保持一致） -->
+  <!-- 模块 App 首页 -->
+  <string name="hook_note">LSPosed 模块已安装。请在 LSPosed 管理器中勾选本模块并重启，随后在官方 2FAS 的备份页即可看到扩展同步入口。</string>
+  <string name="hook_provider_webdav">WebDAV 同步</string>
+  <string name="hook_provider_s3">S3 同步</string>
+  <string name="hook_provider_webdav_desc">Nextcloud、群晖、Alist 或任何标准 WebDAV 服务</string>
+  <string name="hook_provider_s3_desc">AWS S3、MinIO、Cloudflare R2 或任何兼容 S3 的存储</string>
+  <!-- 通用 -->
+  <string name="syncx_back">返回</string>
+  <string name="syncx_status">状态</string>
+  <string name="syncx_status_enabled">已启用</string>
+  <string name="syncx_status_disabled">未启用</string>
+  <string name="syncx_last_sync">最后同步</string>
+  <string name="syncx_never">从未</string>
+  <string name="syncx_save">保存</string>
+  <string name="syncx_save_failed">保存失败</string>
+  <string name="syncx_testing">测试中…</string>
+  <string name="syncx_test_success">连接测试成功</string>
+  <!-- 配置表单 -->
+  <string name="syncx_field_server_url">服务器地址</string>
+  <string name="syncx_field_username">用户名</string>
+  <string name="syncx_field_password">密码</string>
+  <string name="syncx_field_directory">目录</string>
+  <string name="syncx_field_use_https">使用 HTTPS</string>
+  <string name="syncx_field_endpoint">Endpoint</string>
+  <string name="syncx_field_region">Region</string>
+  <string name="syncx_field_bucket">Bucket</string>
+  <string name="syncx_field_prefix">前缀</string>
+  <string name="syncx_field_access_key">Access Key</string>
+  <string name="syncx_field_secret_key">Secret Key</string>
+  <string name="syncx_field_session_token">Session Token（可选）</string>
+  <string name="syncx_field_path_style">Path style</string>
+  <!-- 启用/停用确认 -->
+  <string name="syncx_enable_confirm_msg">云端账号将显示为：\n%s</string>
+  <string name="syncx_disable_confirm_msg">停用后不会删除云端文件。</string>
+  <string name="syncx_confirm">确认</string>
+  <string name="syncx_cancel">取消</string>
+  <!-- 同步设置 -->
+  <string name="syncx_account">同步账号</string>
+  <string name="syncx_not_configured">未配置</string>
+  <string name="syncx_cmd_sent">命令已发送</string>
+  <string name="syncx_sync_status_label">同步状态</string>
+  <string name="syncx_sync_status_syncing">同步中</string>
+  <string name="syncx_sync_status_synced">已同步</string>
+  <string name="syncx_sync_status_error">同步出错</string>
+  <string name="syncx_sync_status_default">空闲</string>
+  <string name="syncx_encrypted">已加密</string>
+  <string name="syncx_plain">未加密</string>
+  <string name="syncx_password_title">备份密码</string>
+  <string name="syncx_password_hint">备份未加密时留空</string>
+  <string name="syncx_wipe">删除云端备份</string>
+  <string name="syncx_wipe_confirm_title">删除扩展同步的云端备份</string>
+  <string name="syncx_wipe_confirm_msg">删除 WebDAV/S3 云端备份？此操作不会影响 Google Drive。</string>
+  <string name="syncx_wipe_done">已删除</string>
+  <!-- 校验错误 -->
+  <string name="syncx_err_webdav_url">服务器地址无效</string>
+  <string name="syncx_err_webdav_http">启用 HTTPS 时不能使用 http:// 地址</string>
+  <string name="syncx_err_s3_endpoint">Endpoint 无效</string>
+  <string name="syncx_err_s3_http">启用 HTTPS 时不能使用 http:// endpoint</string>
+  <string name="syncx_err_s3_region">Region 不能为空</string>
+  <string name="syncx_err_s3_bucket">Bucket 不能为空且不能包含 /</string>
+  <string name="syncx_err_s3_access_key">Access Key 不能为空</string>
+  <string name="syncx_err_s3_secret_key">Secret Key 不能为空</string>
+  <string name="syncx_err_configuration">配置无效</string>
+  <string name="syncx_err_auth">认证失败</string>
+  <string name="syncx_err_network">网络不可用</string>
+  <string name="syncx_err_http">服务器错误</string>
+  <string name="syncx_err_unknown">未知错误</string>
 </resources>

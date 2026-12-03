@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="commons__OK">好的</string>
+  <string name="commons__cancel">取消</string>
+  <string name="commons__close">關閉</string>
+  <string name="commons__continue">繼續</string>
+  <string name="commons__delete">刪除</string>
+  <string name="commons__done">完成</string>
+  <string name="commons__error">錯誤</string>
+  <string name="commons__info">資訊</string>
+  <string name="commons__save">儲存</string>
+  <string name="backup__password">密碼</string>
+  <string name="backup__repeat_password">重複密碼</string>
+  <string name="backup_settings_password_remove_title">刪除密碼</string>
+  <string name="backup_settings_password_set_title">設定密碼</string>
+  <plurals name="past_duration_seconds">
+    <item quantity="other">剛剛</item>
+  </plurals>
+  <plurals name="past_duration_minutes">
+    <item quantity="other">%d 分鐘前</item>
+  </plurals>
+  <plurals name="past_duration_hours">
+    <item quantity="other">%d 小時前</item>
+  </plurals>
+  <plurals name="past_duration_days">
+    <item quantity="other">%d 天前</item>
+  </plurals>
+  <plurals name="past_duration_weeks">
+    <item quantity="other">%d 週前</item>
+  </plurals>
+  <plurals name="past_duration_months">
+    <item quantity="other">%d 個月前</item>
+  </plurals>
+</resources>

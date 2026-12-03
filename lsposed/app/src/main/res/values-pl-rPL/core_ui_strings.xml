@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="commons__OK">OK</string>
+  <string name="commons__cancel">Anuluj</string>
+  <string name="commons__close">Zamknij</string>
+  <string name="commons__continue">Kontynuuj</string>
+  <string name="commons__delete">Usuń</string>
+  <string name="commons__done">Gotowe</string>
+  <string name="commons__error">Błąd</string>
+  <string name="commons__info">Info</string>
+  <string name="commons__save">Zapisz</string>
+  <string name="backup__password">Hasło</string>
+  <string name="backup__repeat_password">Powtórz hasło</string>
+  <string name="backup_settings_password_remove_title">Usuń hasło</string>
+  <string name="backup_settings_password_set_title">Ustaw hasło</string>
+  <plurals name="past_duration_seconds">
+    <item quantity="one">Chwilę temu</item>
+    <item quantity="few">Kilka sekund temu</item>
+    <item quantity="other">Kilka sekund temu</item>
+  </plurals>
+  <plurals name="past_duration_minutes">
+    <item quantity="one">%d minutę temu</item>
+    <item quantity="few">%d minut temu</item>
+    <item quantity="other">%d minut temu</item>
+  </plurals>
+  <plurals name="past_duration_hours">
+    <item quantity="one">%d godzinę temu</item>
+    <item quantity="few">%d godziny temu</item>
+    <item quantity="other">%d godzin temu</item>
+  </plurals>
+  <plurals name="past_duration_days">
+    <item quantity="one">%d dzień temu</item>
+    <item quantity="few">%d dni temu</item>
+    <item quantity="other">%d dni temu</item>
+  </plurals>
+  <plurals name="past_duration_weeks">
+    <item quantity="one">%d tydzień temu</item>
+    <item quantity="few">%d tygodni temu</item>
+    <item quantity="other">%d tygodni temu</item>
+  </plurals>
+  <plurals name="past_duration_months">
+    <item quantity="one">%d miesiąc temu</item>
+    <item quantity="few">%d miesięcy temu</item>
+    <item quantity="other">%d miesięcy temu</item>
+  </plurals>
+</resources>

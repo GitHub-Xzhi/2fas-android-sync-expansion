@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="commons__OK">OK</string>
+  <string name="commons__cancel">Annuler</string>
+  <string name="commons__close">Fermer</string>
+  <string name="commons__continue">Continuer</string>
+  <string name="commons__delete">Supprimer</string>
+  <string name="commons__done">Valider</string>
+  <string name="commons__error">Erreur</string>
+  <string name="commons__info">Informations</string>
+  <string name="commons__save">Sauvegarder</string>
+  <string name="backup__password">Mot de passe</string>
+  <string name="backup__repeat_password">Confirmer le mot de passe</string>
+  <string name="backup_settings_password_remove_title">Supprimer le mot de passe</string>
+  <string name="backup_settings_password_set_title">Définir le mot de passe</string>
+  <plurals name="past_duration_seconds">
+    <item quantity="one">il y a un instant</item>
+    <item quantity="other">il y a quelques secondes</item>
+  </plurals>
+  <plurals name="past_duration_minutes">
+    <item quantity="one">il y a %d minute</item>
+    <item quantity="other">il y a %d minutes</item>
+  </plurals>
+  <plurals name="past_duration_hours">
+    <item quantity="one">il y a %d heure</item>
+    <item quantity="other">il y a %d heures</item>
+  </plurals>
+  <plurals name="past_duration_days">
+    <item quantity="one">il y a %d jour</item>
+    <item quantity="other">il y a %d jours</item>
+  </plurals>
+  <plurals name="past_duration_weeks">
+    <item quantity="one">il y a %d semaine</item>
+    <item quantity="other">il y a %d semaines</item>
+  </plurals>
+  <plurals name="past_duration_months">
+    <item quantity="one">il y a %d mois</item>
+    <item quantity="other">il y a %d mois</item>
+  </plurals>
+</resources>

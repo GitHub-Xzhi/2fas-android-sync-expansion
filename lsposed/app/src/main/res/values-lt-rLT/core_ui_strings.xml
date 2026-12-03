@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="commons__OK">Gerai</string>
+  <string name="commons__cancel">Atsisakyti</string>
+  <string name="commons__close">Uždaryti</string>
+  <string name="commons__continue">Tęsti</string>
+  <string name="commons__delete">Pašalinti</string>
+  <string name="commons__done">Baigta</string>
+  <string name="commons__error">Klaida</string>
+  <string name="commons__info">Informacija</string>
+  <string name="commons__save">Išsaugoti</string>
+  <string name="backup__password">Slaptažodis</string>
+  <string name="backup__repeat_password">Pakartokite slaptažodį</string>
+  <string name="backup_settings_password_remove_title">Pašalinti slaptažodį</string>
+  <string name="backup_settings_password_set_title">Nustatyti slaptažodį</string>
+  <plurals name="past_duration_seconds">
+    <item quantity="one">prieš akimirką</item>
+    <item quantity="few">prieš kelias akimirkas</item>
+    <item quantity="other">prieš kelias akimirkas</item>
+  </plurals>
+  <plurals name="past_duration_minutes">
+    <item quantity="one">%d minutė prieš</item>
+    <item quantity="few">%d minutės prieš</item>
+    <item quantity="other">%d minučių prieš</item>
+  </plurals>
+  <plurals name="past_duration_hours">
+    <item quantity="one">%d valandą prieš</item>
+    <item quantity="few">%d valandas prieš</item>
+    <item quantity="other">%d valandų prieš</item>
+  </plurals>
+  <plurals name="past_duration_days">
+    <item quantity="one">%d dieną prieš</item>
+    <item quantity="few">%d dienas prieš</item>
+    <item quantity="other">%d dienų prieš</item>
+  </plurals>
+  <plurals name="past_duration_weeks">
+    <item quantity="one">%d savaitę prieš</item>
+    <item quantity="few">%d savaites atgal</item>
+    <item quantity="other">%d savaičių atgal</item>
+  </plurals>
+  <plurals name="past_duration_months">
+    <item quantity="one">%d mėnesio senumo</item>
+    <item quantity="few">%d mėnesius prieš</item>
+    <item quantity="other">%d mėnesių prieš</item>
+  </plurals>
+</resources>

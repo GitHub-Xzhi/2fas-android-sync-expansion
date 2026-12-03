@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="commons__OK">OK</string>
+  <string name="commons__cancel">Avbryt</string>
+  <string name="commons__close">Stäng</string>
+  <string name="commons__continue">Fortsätt</string>
+  <string name="commons__delete">Radera</string>
+  <string name="commons__done">Klar</string>
+  <string name="commons__error">Fel</string>
+  <string name="commons__info">Info</string>
+  <string name="commons__save">Spara</string>
+  <string name="backup__password">Lösenord</string>
+  <string name="backup__repeat_password">Upprepa lösenord</string>
+  <string name="backup_settings_password_remove_title">Ta bort lösenord</string>
+  <string name="backup_settings_password_set_title">Välj lösenord</string>
+  <plurals name="past_duration_seconds">
+    <item quantity="one">nyss</item>
+    <item quantity="other">nyss</item>
+  </plurals>
+  <plurals name="past_duration_minutes">
+    <item quantity="one">%d minut sedan</item>
+    <item quantity="other">%d minuter sedan</item>
+  </plurals>
+  <plurals name="past_duration_hours">
+    <item quantity="one">%d timme sedan</item>
+    <item quantity="other">%d timmar sedan</item>
+  </plurals>
+  <plurals name="past_duration_days">
+    <item quantity="one">%d dag sedan</item>
+    <item quantity="other">%d dagar sedan</item>
+  </plurals>
+  <plurals name="past_duration_weeks">
+    <item quantity="one">%d vecka sedan</item>
+    <item quantity="other">%d veckor sedan</item>
+  </plurals>
+  <plurals name="past_duration_months">
+    <item quantity="one">%d månad sedan</item>
+    <item quantity="other">%d månader sedan</item>
+  </plurals>
+</resources>

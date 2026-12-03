@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="commons__OK">Oke</string>
+  <string name="commons__cancel">Annuleren</string>
+  <string name="commons__close">Sluiten</string>
+  <string name="commons__continue">Doorgaan</string>
+  <string name="commons__delete">Verwijderen</string>
+  <string name="commons__done">Klaar</string>
+  <string name="commons__error">Fout</string>
+  <string name="commons__info">Info</string>
+  <string name="commons__save">Opslaan</string>
+  <string name="backup__password">Wachtwoord</string>
+  <string name="backup__repeat_password">Herhaal wachtwoord</string>
+  <string name="backup_settings_password_remove_title">Wachtwoord verwijderen</string>
+  <string name="backup_settings_password_set_title">Wachtwoord instellen</string>
+  <plurals name="past_duration_seconds">
+    <item quantity="one">moment geleden</item>
+    <item quantity="other">momenten geleden</item>
+  </plurals>
+  <plurals name="past_duration_minutes">
+    <item quantity="one">%d minuut geleden</item>
+    <item quantity="other">%d minuten geleden</item>
+  </plurals>
+  <plurals name="past_duration_hours">
+    <item quantity="one">%d uur geleden</item>
+    <item quantity="other">%d uur geleden</item>
+  </plurals>
+  <plurals name="past_duration_days">
+    <item quantity="one">%d dag geleden</item>
+    <item quantity="other">%d dagen geleden</item>
+  </plurals>
+  <plurals name="past_duration_weeks">
+    <item quantity="one">%d week geleden</item>
+    <item quantity="other">%d weken geleden</item>
+  </plurals>
+  <plurals name="past_duration_months">
+    <item quantity="one">%d maand geleden</item>
+    <item quantity="other">%d maanden geleden</item>
+  </plurals>
+</resources>

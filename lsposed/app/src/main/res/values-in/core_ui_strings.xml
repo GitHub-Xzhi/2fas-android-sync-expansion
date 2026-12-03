@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="commons__OK">OKE</string>
+  <string name="commons__cancel">Batalkan</string>
+  <string name="commons__close">Tutup</string>
+  <string name="commons__continue">Lanjutkan</string>
+  <string name="commons__delete">Hapus</string>
+  <string name="commons__done">Selesai</string>
+  <string name="commons__error">Kesalahan</string>
+  <string name="commons__info">Info</string>
+  <string name="commons__save">Menyimpan</string>
+  <string name="backup__password">Kata sandi</string>
+  <string name="backup__repeat_password">Masukkan kata sandi kembali</string>
+  <string name="backup_settings_password_remove_title">Hapus kata sandi</string>
+  <string name="backup_settings_password_set_title">Tetapkan kata sandi</string>
+  <plurals name="past_duration_seconds">
+    <item quantity="other">beberapa waktu lalu</item>
+  </plurals>
+  <plurals name="past_duration_minutes">
+    <item quantity="other">%d menit yang lalu</item>
+  </plurals>
+  <plurals name="past_duration_hours">
+    <item quantity="other">%d jam yang lalu</item>
+  </plurals>
+  <plurals name="past_duration_days">
+    <item quantity="other">%d hari yang lalu</item>
+  </plurals>
+  <plurals name="past_duration_weeks">
+    <item quantity="other">%d minggu lalu</item>
+  </plurals>
+  <plurals name="past_duration_months">
+    <item quantity="other">%d bulan lalu</item>
+  </plurals>
+</resources>

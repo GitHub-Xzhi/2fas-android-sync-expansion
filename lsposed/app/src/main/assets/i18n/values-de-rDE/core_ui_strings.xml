@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="commons__OK">OK</string>
+  <string name="commons__cancel">Abbruch</string>
+  <string name="commons__close">Schließen</string>
+  <string name="commons__continue">Fortsetzen</string>
+  <string name="commons__delete">Löschen</string>
+  <string name="commons__done">Fertig</string>
+  <string name="commons__error">Fehler</string>
+  <string name="commons__info">Info</string>
+  <string name="commons__save">Speichern</string>
+  <string name="backup__password">Passwort</string>
+  <string name="backup__repeat_password">Passwort wiederholen</string>
+  <string name="backup_settings_password_remove_title">Passwort entfernen</string>
+  <string name="backup_settings_password_set_title">Passwort setzen</string>
+  <plurals name="past_duration_seconds">
+    <item quantity="one">vor wenigen Augenblicken</item>
+    <item quantity="other">vor wenigen Augenblicken</item>
+  </plurals>
+  <plurals name="past_duration_minutes">
+    <item quantity="one">vor %d Minute</item>
+    <item quantity="other">vor %d Minuten</item>
+  </plurals>
+  <plurals name="past_duration_hours">
+    <item quantity="one">vor %d Stunde</item>
+    <item quantity="other">vor %d Stunden</item>
+  </plurals>
+  <plurals name="past_duration_days">
+    <item quantity="one">vor %d Tag</item>
+    <item quantity="other">vor %d Tagen</item>
+  </plurals>
+  <plurals name="past_duration_weeks">
+    <item quantity="one">vor %d Woche</item>
+    <item quantity="other">vor %d Wochen</item>
+  </plurals>
+  <plurals name="past_duration_months">
+    <item quantity="one">vor %d Monat</item>
+    <item quantity="other">vor %d Monaten</item>
+  </plurals>
+</resources>

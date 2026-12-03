@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="commons__OK">OK</string>
+  <string name="commons__cancel">Zrušiť</string>
+  <string name="commons__close">Zatvoriť</string>
+  <string name="commons__continue">Pokračovať</string>
+  <string name="commons__delete">Odstrániť</string>
+  <string name="commons__done">Hotovo</string>
+  <string name="commons__error">Chyba</string>
+  <string name="commons__info">Informácie</string>
+  <string name="commons__save">Uložiť</string>
+  <string name="backup__password">Heslo</string>
+  <string name="backup__repeat_password">Zopakujte heslo</string>
+  <string name="backup_settings_password_remove_title">Odstrániť heslo</string>
+  <string name="backup_settings_password_set_title">Nastaviť heslo</string>
+  <plurals name="past_duration_seconds">
+    <item quantity="one">pred chvíľou</item>
+    <item quantity="few">pred chvíľou</item>
+    <item quantity="other">pred chvíľou</item>
+  </plurals>
+  <plurals name="past_duration_minutes">
+    <item quantity="one">pred %d minútou</item>
+    <item quantity="few">pred %d minútami</item>
+    <item quantity="other">pred %d minútami</item>
+  </plurals>
+  <plurals name="past_duration_hours">
+    <item quantity="one">pred %d hodinou</item>
+    <item quantity="few">pred %d hodinami</item>
+    <item quantity="other">pred %d hodinami</item>
+  </plurals>
+  <plurals name="past_duration_days">
+    <item quantity="one">pred %d dňom</item>
+    <item quantity="few">pred %d dňami</item>
+    <item quantity="other">pred %d dňami</item>
+  </plurals>
+  <plurals name="past_duration_weeks">
+    <item quantity="one">pred %d týždňom</item>
+    <item quantity="few">pred %d týždňami</item>
+    <item quantity="other">pred %d týždňami</item>
+  </plurals>
+  <plurals name="past_duration_months">
+    <item quantity="one">pred %d mesiacom</item>
+    <item quantity="few">pred %d mesiacmi</item>
+    <item quantity="other">pred %d mesiacmi</item>
+  </plurals>
+</resources>

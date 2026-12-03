@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="commons__OK">ΟΚ</string>
+  <string name="commons__cancel">Ακύρωση</string>
+  <string name="commons__close">Κλείσε</string>
+  <string name="commons__continue">Συνέχεια</string>
+  <string name="commons__delete">Διαγραφή</string>
+  <string name="commons__done">Ολοκληρώθηκε</string>
+  <string name="commons__error">Σφάλμα</string>
+  <string name="commons__info">Πληροφορίες</string>
+  <string name="commons__save">Αποθήκευση</string>
+  <string name="backup__password">Κωδικός πρόσβασης</string>
+  <string name="backup__repeat_password">Επαναλάβετε τον κωδικό πρόσβασης</string>
+  <string name="backup_settings_password_remove_title">Κατάργηση του κωδικού πρόσβασης</string>
+  <string name="backup_settings_password_set_title">Ορισμός κωδικού πρόσβασης</string>
+  <plurals name="past_duration_seconds">
+    <item quantity="one">Πριν από λίγο.</item>
+    <item quantity="other">Πριν από λίγα λεπτά.</item>
+  </plurals>
+  <plurals name="past_duration_minutes">
+    <item quantity="one">Πριν από %d λεπτό\n</item>
+    <item quantity="other">Πριν από %d λεπτά</item>
+  </plurals>
+  <plurals name="past_duration_hours">
+    <item quantity="one">Πριν από %d ώρα</item>
+    <item quantity="other">Πριν από %d ώρες</item>
+  </plurals>
+  <plurals name="past_duration_days">
+    <item quantity="one">Πριν από %d ημέρα</item>
+    <item quantity="other">Πριν από %d ημέρες</item>
+  </plurals>
+  <plurals name="past_duration_weeks">
+    <item quantity="one">Πριν από %d εβδομάδα</item>
+    <item quantity="other">Πριν από %d εβδομάδες</item>
+  </plurals>
+  <plurals name="past_duration_months">
+    <item quantity="one">Πριν από %d μήνα</item>
+    <item quantity="other">Πριν από %d μήνες</item>
+  </plurals>
+</resources>

@@ -1,16 +1,151 @@
 package com.twofasapp.syncxhook.ui
 
+import android.util.Xml
+import com.twofasapp.syncxhook.HostState
 import com.twofasapp.syncxhook.R
+import java.io.InputStream
 import java.util.Locale
 
-// 宿主进程内的注入界面不能跨包读取模块资源：
-// Android 11+ 的包可见性会直接拒绝 createPackageContext("com.twofasapp.syncxhook")，
-// 因此宿主内一律使用这里内置的文案表，按系统语言选择中/英文。
+// 宿主进程内的注入界面直接读取模块 APK 的 assets/i18n 资源。
+// 资源 XML 与 syncx 的 res/values-* 完全一致，运行时按宿主当前 Locale 选目录，
+// 因此不需要维护中/英对照表，也能覆盖 syncx 支持的全部 22 种语言。
+// 末尾的 fallback 仅在模块路径不可用时兜底。
 internal object SyncxStrings {
 
-    private val chinese: Boolean = Locale.getDefault().language.startsWith("zh")
+    @Volatile
+    private var loadedTag: String? = null
 
-    fun resolve(id: Int): String = when (id) {
+    @Volatile
+    private var current: Map<String, String> = emptyMap()
+
+    @Volatile
+    private var default: Map<String, String> = emptyMap()
+
+    @Volatile
+    private var englishIndex: Map<String, String> = emptyMap()
+
+    private val idToKey: Map<Int, String> by lazy {
+        val result = HashMap<Int, String>()
+        R.string::class.java.fields.forEach { field ->
+            runCatching { result[field.getInt(null)] = field.name }
+        }
+        R.plurals::class.java.fields.forEach { field ->
+            runCatching { result[field.getInt(null)] = field.name }
+        }
+        result
+    }
+
+    fun text(zh: String, en: String): String {
+        ensureLoaded()
+        val key = englishIndex[en]
+        if (key != null) {
+            lookup(key)?.let { return it }
+        }
+        return when {
+            Locale.getDefault().language.startsWith("zh") -> zh
+            else -> en
+        }
+    }
+
+    fun resolve(id: Int): String {
+        ensureLoaded()
+        val key = idToKey[id] ?: return fallback(id)
+        return lookup(key) ?: fallback(id)
+    }
+
+    fun getQuantity(id: Int, quantity: Int, vararg args: Any): String {
+        ensureLoaded()
+        val key = idToKey[id] ?: return ""
+        val template = lookup("$key#${if (quantity == 1) "one" else "other"}")
+            ?: lookup(key)
+            ?: return ""
+        return String.format(template, quantity, *args)
+    }
+
+    private fun lookup(key: String): String? = current[key] ?: default[key]
+
+    private fun ensureLoaded() {
+        val context = HostState.currentActivity?.get() ?: HostState.appContext ?: return
+        ModuleResources.ensure(context)
+        val locale = context.resources.configuration.locales[0]
+        val tag = locale.toLanguageTag()
+        if (loadedTag == tag && current.isNotEmpty()) return
+        synchronized(this) {
+            if (loadedTag == tag && current.isNotEmpty()) return
+            val defaults = load("values")
+            default = defaults
+            englishIndex = defaults.entries
+                .filter { it.key.contains('#').not() }
+                .associate { it.value to it.key }
+            current = loadBest(locale, defaults)
+            loadedTag = tag
+        }
+    }
+
+    private fun loadBest(locale: Locale, defaults: Map<String, String>): Map<String, String> {
+        val language = when (locale.language) {
+            "id" -> "in"
+            "he" -> "iw"
+            "yi" -> "ji"
+            else -> locale.language
+        }
+        val candidates = buildList {
+            if (locale.country.isNotEmpty()) add("values-$language-r${locale.country.uppercase(Locale.ROOT)}")
+            add("values-$language")
+        }
+        candidates.forEach { dir ->
+            val loaded = load(dir)
+            if (loaded.isNotEmpty()) return loaded
+        }
+        return defaults
+    }
+
+    private fun load(dir: String): Map<String, String> {
+        val result = HashMap<String, String>()
+        listOf("syncx_strings.xml", "core_ui_strings.xml").forEach { name ->
+            val stream = ModuleResources.open("i18n/$dir/$name") ?: return@forEach
+            stream.use { parse(it, result) }
+        }
+        return result
+    }
+
+    private fun parse(stream: InputStream, into: MutableMap<String, String>) {
+        val parser = Xml.newPullParser()
+        parser.setInput(stream, null)
+        var event = parser.eventType
+        while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+            if (event == org.xmlpull.v1.XmlPullParser.START_TAG) {
+                when (parser.name) {
+                    "string" -> {
+                        val key = parser.getAttributeValue(null, "name") ?: ""
+                        if (key.isNotEmpty()) into[key] = parser.nextText()
+                    }
+                    "plurals" -> {
+                        val key = parser.getAttributeValue(null, "name") ?: ""
+                        parsePlurals(parser, key, into)
+                    }
+                }
+            }
+            event = parser.next()
+        }
+    }
+
+    private fun parsePlurals(
+        parser: org.xmlpull.v1.XmlPullParser,
+        key: String,
+        into: MutableMap<String, String>,
+    ) {
+        while (parser.next() != org.xmlpull.v1.XmlPullParser.END_TAG || parser.name != "plurals") {
+            if (parser.eventType == org.xmlpull.v1.XmlPullParser.START_TAG && parser.name == "item") {
+                val quantity = parser.getAttributeValue(null, "quantity") ?: "other"
+                into["$key#$quantity"] = parser.nextText()
+            } else if (parser.eventType == org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                return
+            }
+        }
+    }
+
+    private fun fallback(id: Int): String = when (id) {
         R.string.app_name -> "2FAS SyncX Hook"
 
         R.string.syncx_entry_header -> text("其他同步方式", "Other sync methods")
@@ -109,10 +244,5 @@ internal object SyncxStrings {
         R.string.syncx_err_unknown -> text("未知错误", "Unknown error")
 
         else -> text("未知文案", "Unknown string")
-    }
-
-    private fun text(zh: String, en: String): String = when {
-        chinese -> zh
-        else -> en
     }
 }

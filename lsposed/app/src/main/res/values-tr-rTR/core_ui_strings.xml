@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="commons__OK">Tamam</string>
+  <string name="commons__cancel">İptal</string>
+  <string name="commons__close">Kapat</string>
+  <string name="commons__continue">Devam</string>
+  <string name="commons__delete">Sil</string>
+  <string name="commons__done">Bitti</string>
+  <string name="commons__error">Hata</string>
+  <string name="commons__info">Bilgi</string>
+  <string name="commons__save">Kaydet</string>
+  <string name="backup__password">Parola</string>
+  <string name="backup__repeat_password">Parolayı tekrarla</string>
+  <string name="backup_settings_password_remove_title">Parolayı kaldır</string>
+  <string name="backup_settings_password_set_title">Parola ayarla</string>
+  <plurals name="past_duration_seconds">
+    <item quantity="one">biraz önce</item>
+    <item quantity="other">biraz önce</item>
+  </plurals>
+  <plurals name="past_duration_minutes">
+    <item quantity="one">%d dakika önce</item>
+    <item quantity="other">%d dakika önce</item>
+  </plurals>
+  <plurals name="past_duration_hours">
+    <item quantity="one">%d saat önce</item>
+    <item quantity="other">%d saat önce</item>
+  </plurals>
+  <plurals name="past_duration_days">
+    <item quantity="one">%d gün önce</item>
+    <item quantity="other">%d gün önce</item>
+  </plurals>
+  <plurals name="past_duration_weeks">
+    <item quantity="one">%d hafta önce</item>
+    <item quantity="other">%d hafta önce</item>
+  </plurals>
+  <plurals name="past_duration_months">
+    <item quantity="one">%d ay önce</item>
+    <item quantity="other">%d ay önce</item>
+  </plurals>
+</resources>

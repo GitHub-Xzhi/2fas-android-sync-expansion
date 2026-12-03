@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="commons__OK">OK</string>
+  <string name="commons__cancel">Cancelar</string>
+  <string name="commons__close">Cerrar</string>
+  <string name="commons__continue">Continuar</string>
+  <string name="commons__delete">Eliminar</string>
+  <string name="commons__done">Hecho</string>
+  <string name="commons__error">Error</string>
+  <string name="commons__info">Información</string>
+  <string name="commons__save">Guardar</string>
+  <string name="backup__password">Contraseña</string>
+  <string name="backup__repeat_password">Repite la contraseña</string>
+  <string name="backup_settings_password_remove_title">Quitar contraseña</string>
+  <string name="backup_settings_password_set_title">Establecer contraseña</string>
+  <plurals name="past_duration_seconds">
+    <item quantity="one">Hace un momento</item>
+    <item quantity="other">Hace unos momentos</item>
+  </plurals>
+  <plurals name="past_duration_minutes">
+    <item quantity="one">Hace %d minuto</item>
+    <item quantity="other">Hace %d minutos</item>
+  </plurals>
+  <plurals name="past_duration_hours">
+    <item quantity="one">Hace %d hora</item>
+    <item quantity="other">Hace %d horas</item>
+  </plurals>
+  <plurals name="past_duration_days">
+    <item quantity="one">Hace %d día</item>
+    <item quantity="other">Hace %d días</item>
+  </plurals>
+  <plurals name="past_duration_weeks">
+    <item quantity="one">Hace %d semana</item>
+    <item quantity="other">Hace %d semanas</item>
+  </plurals>
+  <plurals name="past_duration_months">
+    <item quantity="one">Hace %d mes</item>
+    <item quantity="other">Hace %d meses</item>
+  </plurals>
+</resources>
