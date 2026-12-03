@@ -1953,7 +1953,11 @@ internal object HostConfigView {
 
         private fun refresh() {
             label.setTextColor(if (enabledState) Primary else DisabledContent)
-            isClickable = enabledState && !loading
+            val interactive = enabledState && !loading
+            isClickable = interactive
+            // 必须同时置为 disabled：只改 clickable 时 RippleDrawable 仍会响应按压，
+            // 出现 syncx 没有的「禁用按钮也能弹出波纹」。
+            isEnabled = interactive
         }
 
         // M3 TextButton 的 bounded ripple：波纹裁在 40dp 胶囊内，颜色取 primary 12%，
