@@ -132,8 +132,8 @@ object HostCommands {
         }
     }
 
-    // 启用同步：保存配置 → 若当前没有其他活动的云同步，先登记统一云同步账号 →
-    // 首次连接用 FirstConnect 上传完整备份，否则用 AppStart 增量同步。
+    // 启用同步：只保存扩展提供方自己的开关，不改写宿主的云同步状态。
+    // WebDAV、S3 与 Google Drive 相互独立，Google Drive 的开关只由官方备份页控制。
     fun enableSync(provider: SyncxProvider, onDone: (CommandResult) -> Unit = {}) {
         GlobalScope.launch(Dispatchers.IO) {
             val result = runCatching {
@@ -146,16 +146,11 @@ object HostCommands {
 
                 store.save(config)
 
-                val status = HostRepositoryBridge.backupState()
-                val anotherSyncActive = status?.active == true
-                if (!anotherSyncActive) {
-                    HostRepositoryBridge.setCloudSyncActive(config.accountLabel(provider))
-                }
-
-                val password = HostState.backupPassword
+                // 已有任一同步在跑时按增量合并，首次连接才上传完整备份。
+                val anotherSyncActive = HostRepositoryBridge.backupState()?.active == true
                 HostRepositoryBridge.dispatch(
                     trigger = if (anotherSyncActive) "AppStart" else "FirstConnect",
-                    password = password,
+                    password = HostState.backupPassword,
                 )
                 CommandResult(true)
             }.getOrElse { CommandResult(false, message = it.message ?: "启用同步失败") }
@@ -164,8 +159,7 @@ object HostCommands {
         }
     }
 
-    // 停用同步：只关闭扩展提供方开关，不删除云端文件。
-    // 所有扩展提供方都关闭且 Google Drive 未激活时，清空统一云同步状态。
+    // 停用同步：只关闭扩展提供方开关，不删除云端文件，也不改宿主 Google Drive 状态。
     fun disableSync(provider: SyncxProvider, onDone: (CommandResult) -> Unit = {}) {
         GlobalScope.launch(Dispatchers.IO) {
             val result = runCatching {
@@ -174,16 +168,7 @@ object HostCommands {
                 }
                 val store = HostState.hookConfigStore
                     ?: return@runCatching CommandResult(false, message = "同步配置不可用")
-                val nextConfig = store.get().withEnabled(provider, false)
-
-                store.save(nextConfig)
-
-                val status = HostRepositoryBridge.backupState()
-                val googleActive = status?.active == true && configOrNull(status.account) == null
-                if (nextConfig.enabledProviders().isEmpty() && !googleActive) {
-                    HostRepositoryBridge.setCloudSyncNotConfigured()
-                    HostRepositoryBridge.publishDefaultStatus()
-                }
+                store.save(store.get().withEnabled(provider, false))
                 CommandResult(true)
             }.getOrElse { CommandResult(false, message = it.message ?: "停用同步失败") }
 
@@ -431,9 +416,6 @@ object HostCommands {
             SyncxProvider.S3 -> config.s3LastSyncMillis
         }
     }
-
-    private fun configOrNull(account: String?): SyncxProvider? =
-        HostState.hookConfigStore?.refresh()?.providerFromAccount(account)
 
     private fun describeError(error: CloudStoreError): String = when (error) {
         CloudStoreError.AuthFailure -> "身份验证失败，请检查凭据。"

@@ -115,7 +115,6 @@ internal object HostRepositoryBridge {
 
         reconcile()
     }
-
     // 官方仓库实例在模块 Hook 之后才构造、或 Hook 完全错过的兜底：
     // 从当前 Activity 的 ViewModelStore 里按类名找实例，再补装 Proxy。
     fun ensureRepository(): Any? {
@@ -294,39 +293,36 @@ internal object HostRepositoryBridge {
         }.onFailure { Log.w(Tag, "deleteRemoteBackupKey failed", it) }
     }
 
-    // 冷启动时按配置恢复宿主云状态；对应原 HostReconciler 的职责。
+    // 冷启动时按扩展配置补一次同步，但不改写宿主的云同步状态。
+    // 宿主状态属于 Google Drive；WebDAV / S3 只维护自己的开关，三者互不影响。
     private fun reconcile() {
         val configStore = HostState.hookConfigStore ?: return
         GlobalScope.launch(Dispatchers.IO) {
             runCatching {
                 val config = configStore.get().normalized()
                 val status = backupState()
-                val primary = config.primaryProvider()
 
-                if (primary == null) {
-                    if (status?.active == true && config.providerFromAccount(status.account) != null) {
-                        setCloudSyncNotConfigured()
-                        publishDefaultStatus()
-                    }
+                // Google Drive 正在生效：保持官方状态与账号不动，扩展同步跟随宿主触发。
+                if (status?.active == true && config.providerFromAccount(status.account) == null) {
                     return@runCatching
                 }
 
-                val account = config.accountLabel(primary)
-                val needsWrite = status?.active != true ||
-                    status.account.isNullOrBlank() ||
-                    config.providerFromAccount(status.account)?.let { !config.isEnabled(it) } == true
-
-                if (needsWrite) {
-                    setCloudSyncActive(account)
-                    val lastSync = when (primary) {
-                        SyncxProvider.WEBDAV -> config.webDavLastSyncMillis
-                        SyncxProvider.S3 -> config.s3LastSyncMillis
-                    }
-                    dispatch(
-                        trigger = if (lastSync > 0) "AppStart" else "FirstConnect",
-                        password = HostState.backupPassword,
-                    )
+                // 上次状态仍指向已关闭的扩展提供方，清掉这段扩展自己写入的旧状态。
+                if (status?.active == true && com.twofasapp.data.services.domain.CloudSyncAccounts.isSyncx(status.account)) {
+                    setCloudSyncNotConfigured()
+                    publishDefaultStatus()
                 }
+
+                val primary = config.primaryProvider() ?: return@runCatching
+
+                val lastSync = when (primary) {
+                    SyncxProvider.WEBDAV -> config.webDavLastSyncMillis
+                    SyncxProvider.S3 -> config.s3LastSyncMillis
+                }
+                dispatch(
+                    trigger = if (lastSync > 0) "AppStart" else "FirstConnect",
+                    password = HostState.backupPassword,
+                )
             }.onFailure { Log.w(Tag, "reconcile failed", it) }
         }
     }
