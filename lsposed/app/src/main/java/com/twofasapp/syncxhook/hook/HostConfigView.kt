@@ -1536,18 +1536,23 @@ internal object HostConfigView {
             }
         }
 
-        // CloudFileRow：整行可点恢复；当前同步文件不提供删除入口；日期 11sp 左、大小 11sp 右。
+        // CloudFileRow：对应 syncx 的两层结构——第一行是文件名/当前同步标记 + 删除图标，
+        // 第二行才是日期和大小。删除图标只和第一行垂直居中，不能跨整行居中。
         private fun fileRow(file: CloudFileInfo): View {
             val active = SyncxBackupFiles.isActive(file.name)
             val enabled = !loading && !actionInProgress
 
             val container = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+                orientation = LinearLayout.VERTICAL
                 setPadding(0, dp(12), 0, dp(12))
                 isClickable = enabled
                 setBackgroundResource(selectableItemBackground())
                 setOnClickListener { if (enabled) requestRestore(file.name) }
+            }
+
+            val header = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
             }
 
             val info = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -1572,6 +1577,35 @@ internal object HostConfigView {
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
                 )
             }
+
+            header.addView(info, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+            if (!active) {
+                val delete = FrameLayout(activity).apply {
+                    isClickable = enabled
+                    setBackgroundResource(selectableItemBackgroundBorderless())
+                    alpha = if (enabled) 1f else 0.38f
+                    addView(
+                        ImageView(activity).apply {
+                            setImageDrawable(
+                                BitmapDrawable(
+                                    resources,
+                                    SyncxDrawables.create(SyncxDrawables.Kind.Delete, ErrorColor, dp(24)),
+                                ),
+                            )
+                            scaleType = ImageView.ScaleType.CENTER_INSIDE
+                        },
+                        FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER),
+                    )
+                    setOnClickListener { if (enabled) requestDelete(file.name) }
+                }
+                header.addView(delete, LinearLayout.LayoutParams(dp(48), dp(48)))
+            }
+
+            container.addView(
+                header,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
 
             val date = file.lastModifiedMillis?.let { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(it)) }
             val size = file.sizeBytes?.let { formatFileSize(it) }
@@ -1600,31 +1634,7 @@ internal object HostConfigView {
                     },
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
                 )
-                info.addView(meta, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            }
-
-            container.addView(info, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-
-            if (!active) {
-                val delete = FrameLayout(activity).apply {
-                    isClickable = enabled
-                    setBackgroundResource(selectableItemBackgroundBorderless())
-                    alpha = if (enabled) 1f else 0.38f
-                    addView(
-                        ImageView(activity).apply {
-                            setImageDrawable(
-                                BitmapDrawable(
-                                    resources,
-                                    SyncxDrawables.create(SyncxDrawables.Kind.Delete, ErrorColor, dp(24)),
-                                ),
-                            )
-                            scaleType = ImageView.ScaleType.CENTER_INSIDE
-                        },
-                        FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER),
-                    )
-                    setOnClickListener { if (enabled) requestDelete(file.name) }
-                }
-                container.addView(delete, LinearLayout.LayoutParams(dp(48), dp(48)))
+                container.addView(meta, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
 
             return container
