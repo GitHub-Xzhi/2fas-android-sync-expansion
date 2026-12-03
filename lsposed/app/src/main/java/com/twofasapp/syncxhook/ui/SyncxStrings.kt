@@ -1,5 +1,6 @@
 package com.twofasapp.syncxhook.ui
 
+import android.icu.text.PluralRules
 import android.util.Xml
 import com.twofasapp.syncxhook.HostState
 import com.twofasapp.syncxhook.R
@@ -23,6 +24,9 @@ internal object SyncxStrings {
 
     @Volatile
     private var englishIndex: Map<String, String> = emptyMap()
+
+    @Volatile
+    private var pluralRules: PluralRules = PluralRules.forLocale(Locale.ENGLISH)
 
     private val idToKey: Map<Int, String> by lazy {
         val result = HashMap<Int, String>()
@@ -56,7 +60,11 @@ internal object SyncxStrings {
     fun getQuantity(id: Int, quantity: Int, vararg args: Any): String {
         ensureLoaded()
         val key = idToKey[id] ?: return ""
-        val template = lookup("$key#${if (quantity == 1) "one" else "other"}")
+        // 复数分类必须按当前语言的 CLDR 规则计算：中文只有 other，
+        // 英文 1 是 one；俄语/波兰语等还会出现 few/many。不能简单用 quantity == 1 判断。
+        val category = pluralRules.select(quantity.toDouble())
+        val template = lookup("$key#$category")
+            ?: lookup("$key#other")
             ?: lookup(key)
             ?: return ""
         return String.format(template, quantity, *args)
@@ -78,6 +86,7 @@ internal object SyncxStrings {
                 .filter { it.key.contains('#').not() }
                 .associate { it.value to it.key }
             current = loadBest(locale, defaults)
+            pluralRules = PluralRules.forLocale(locale)
             loadedTag = tag
         }
     }
