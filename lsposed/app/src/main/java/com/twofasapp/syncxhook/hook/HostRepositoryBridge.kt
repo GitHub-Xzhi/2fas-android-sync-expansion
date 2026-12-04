@@ -274,6 +274,30 @@ internal object HostRepositoryBridge {
         }
     }
 
+    // 把统一云状态标记为扩展提供方，但保留已有的 reference / lastSync / key。
+    // 宿主自己的 setCloudSyncActive 会重建状态并清空远端密钥，冷启动恢复状态时
+    // 会把扩展已经设置的密码状态一起抹掉，这里只改 state 与 account。
+    fun markCloudSyncActive(account: String): Boolean {
+        val local = localSource ?: return false
+        return runCatching {
+            val status = invokeSuspend(local, "getRemoteBackupStatus") ?: return@runCatching false
+            val stateField = status.javaClass.declaredFields.firstOrNull { it.name == "state" }
+                ?: return@runCatching false
+            val stateClass = stateField.type
+            val active = java.lang.Enum.valueOf(
+                stateClass.asSubclass(Enum::class.java) as Class<out Enum<*>>,
+                "ACTIVE",
+            )
+            XposedHelpers.setObjectField(status, "state", active)
+            XposedHelpers.setObjectField(status, "account", account)
+            invokeSuspend(local, "setRemoteBackupStatus", status)
+            true
+        }.getOrElse {
+            Log.w(Tag, "markCloudSyncActive failed", it)
+            false
+        }
+    }
+
     fun setCloudSyncNotConfigured(): Boolean {
         val repositoryObject = repository ?: return false
         return runCatching {
@@ -405,19 +429,28 @@ internal object HostRepositoryBridge {
             runCatching {
                 val config = configStore.get().normalized()
                 val status = backupState()
+                val statusProvider = config.providerFromAccount(status?.account)
 
                 // Google Drive 正在生效：保持官方状态与账号不动，扩展同步跟随宿主触发。
-                if (status?.active == true && config.providerFromAccount(status.account) == null) {
+                if (status?.active == true && statusProvider == null) {
                     return@runCatching
                 }
 
-                // 上次状态仍指向已关闭的扩展提供方，清掉这段扩展自己写入的旧状态。
-                if (status?.active == true && com.twofasapp.data.services.domain.CloudSyncAccounts.isSyncx(status.account)) {
-                    setCloudSyncNotConfigured()
-                    publishDefaultStatus()
+                val primary = config.primaryProvider()
+                if (primary == null) {
+                    // 扩展提供方全部关闭：只清理扩展自己写入的旧状态，Google Drive 状态不动。
+                    if (status?.active == true && statusProvider != null) {
+                        setCloudSyncNotConfigured()
+                        publishDefaultStatus()
+                    }
+                    return@runCatching
                 }
 
-                val primary = config.primaryProvider() ?: return@runCatching
+                // 扩展同步生效时统一状态必须标记为扩展提供方，Google Drive 页面会据此
+                // 屏蔽扩展的账号、密码与密钥，和 syncx 的 SyncxActiveProviderTracker 一致。
+                if (status?.active != true || statusProvider == null || config.isEnabled(statusProvider).not()) {
+                    markCloudSyncActive(config.accountLabel(primary))
+                }
 
                 val lastSync = when (primary) {
                     SyncxProvider.WEBDAV -> config.webDavLastSyncMillis

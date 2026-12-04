@@ -137,8 +137,9 @@ object HostCommands {
         }
     }
 
-    // 启用同步：只保存扩展提供方自己的开关，不改写宿主的云同步状态。
-    // WebDAV、S3 与 Google Drive 相互独立，Google Drive 的开关只由官方备份页控制。
+    // 启用同步：与 SyncxSettingsViewModel.enableSync 一致。首次启用时把统一云状态
+    // 标记为扩展提供方（账号带 WebDAV/S3 前缀），官方 Google Drive 页面据此屏蔽
+    // 扩展状态，因此扩展的密码/密钥不会显示成 Google Drive 的密码。
     fun enableSync(provider: SyncxProvider, onDone: (CommandResult) -> Unit = {}) {
         GlobalScope.launch(Dispatchers.IO) {
             val result = runCatching {
@@ -153,6 +154,9 @@ object HostCommands {
 
                 // 已有任一同步在跑时按增量合并，首次连接才上传完整备份。
                 val anotherSyncActive = HostRepositoryBridge.backupState()?.active == true
+                if (!anotherSyncActive) {
+                    HostRepositoryBridge.markCloudSyncActive(config.accountLabel(provider))
+                }
                 HostRepositoryBridge.dispatch(
                     trigger = if (anotherSyncActive) "AppStart" else "FirstConnect",
                     password = HostState.backupPassword,
@@ -164,7 +168,8 @@ object HostCommands {
         }
     }
 
-    // 停用同步：只关闭扩展提供方开关，不删除云端文件，也不改宿主 Google Drive 状态。
+    // 停用同步：只关闭扩展提供方开关，不删除云端文件。最后一个扩展提供方关闭时，
+    // 若 Google Drive 没有生效才清空统一状态；Google Drive 生效时保持它自己的状态。
     fun disableSync(provider: SyncxProvider, onDone: (CommandResult) -> Unit = {}) {
         GlobalScope.launch(Dispatchers.IO) {
             val result = runCatching {
@@ -173,7 +178,15 @@ object HostCommands {
                 }
                 val store = HostState.hookConfigStore
                     ?: return@runCatching CommandResult(false, message = "同步配置不可用")
-                store.save(store.get().withEnabled(provider, false))
+                val config = store.get().withEnabled(provider, false)
+                store.save(config)
+
+                val status = HostRepositoryBridge.backupState()
+                val googleActive = status?.active == true && CloudSyncAccounts.isSyncx(status.account).not()
+                if (config.enabledProviders().isEmpty() && googleActive.not()) {
+                    HostRepositoryBridge.setCloudSyncNotConfigured()
+                    HostRepositoryBridge.publishDefaultStatus()
+                }
                 CommandResult(true)
             }.getOrElse { CommandResult(false, message = it.message ?: "停用同步失败") }
 
