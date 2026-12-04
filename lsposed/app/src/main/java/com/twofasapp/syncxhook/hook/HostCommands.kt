@@ -68,9 +68,11 @@ object HostCommands {
 
                 val password = HostState.backupPassword
                 val trigger = if (lastSyncMillis(config, provider) > 0) "AppStart" else "FirstConnect"
+                HostRepositoryBridge.beginProviderSync(provider)
                 if (HostRepositoryBridge.dispatch(trigger, password)) {
                     CommandResult(true)
                 } else {
+                    HostRepositoryBridge.clearProviderSync(provider)
                     CommandResult(false, message = "同步任务未能启动")
                 }
             }.getOrElse { CommandResult(false, message = it.message ?: "同步失败") }

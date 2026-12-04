@@ -1,5 +1,6 @@
 package com.twofasapp.syncxhook.hook
 
+import android.os.SystemClock
 import android.util.Log
 import com.twofasapp.feature.syncx.data.CloudListResult
 import com.twofasapp.feature.syncx.data.CloudReadResult
@@ -57,6 +58,14 @@ internal object HostRepositoryBridge {
 
     @Volatile
     private var driveProxy: Any? = null
+
+    // 「立即同步」按当前页面提供方执行，不能走配置里的全局 primaryProvider。
+    // 覆盖只在一次手动同步的生命周期内有效，避免影响后台自动同步与 Google Drive。
+    @Volatile
+    private var activeSyncProvider: SyncxProvider? = null
+
+    @Volatile
+    private var activeSyncStartedAt = 0L
 
     // 宿主仓库里的 Dispatchers.io（宿主自己的 CoroutineDispatcher），
     // suspend 桥接直接拿它当 Continuation.context，避免伪造空上下文导致 DataStore 内部报错。
@@ -198,6 +207,30 @@ internal object HostRepositoryBridge {
             )
         }.onFailure { Log.w(Tag, "read backup state failed", it) }
             .getOrNull()
+    }
+
+    // 页面「立即同步」开始与结束：只在这次同步内覆盖路由提供方。
+    fun beginProviderSync(provider: SyncxProvider) {
+        activeSyncProvider = provider
+        activeSyncStartedAt = SystemClock.elapsedRealtime()
+    }
+
+    fun clearProviderSync(provider: SyncxProvider? = null) {
+        if (provider == null || activeSyncProvider == provider) {
+            activeSyncProvider = null
+            activeSyncStartedAt = 0L
+        }
+    }
+
+    private fun currentProviderOverride(): SyncxProvider? {
+        val provider = activeSyncProvider ?: return null
+        // 防止页面退出后覆盖一直残留，影响后台自动同步或 Google Drive。
+        if (SystemClock.elapsedRealtime() - activeSyncStartedAt > TimeUnit.MINUTES.toMillis(2)) {
+            activeSyncProvider = null
+            activeSyncStartedAt = 0L
+            return null
+        }
+        return provider
     }
 
     fun remoteKey(): HostRemoteKey? {
@@ -444,7 +477,9 @@ internal object HostRepositoryBridge {
             return invokeFallback(fallback, method, args)
         }
 
-        val provider = statusProvider?.takeIf { config.isEnabled(it) } ?: config.primaryProvider()
+        val provider = currentProviderOverride()
+            ?: statusProvider?.takeIf { config.isEnabled(it) }
+            ?: config.primaryProvider()
             ?: return invokeFallback(fallback, method, args)
         val store = storeFactory.create(config, provider)
             ?: return fileFailure(loader, "CredentialsNotFound")
@@ -473,8 +508,10 @@ internal object HostRepositoryBridge {
             ?: return invokeFallback(fallback, method, args)
 
         val status = backupState()
-        val googleActive = status?.active == true && config.providerFromAccount(status.account) == null
-        val providers = config.enabledProviders()
+        val override = currentProviderOverride()
+        val googleActive = override == null && status?.active == true &&
+            config.providerFromAccount(status.account) == null
+        val providers = override?.let { listOf(it) } ?: config.enabledProviders()
 
         if (providers.isEmpty()) {
             return invokeFallback(fallback, method, args)

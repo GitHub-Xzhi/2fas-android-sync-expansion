@@ -204,6 +204,7 @@ internal object HostConfigView {
 
             HostCommands.syncNow(provider) { result ->
                 if (!result.success) {
+                    HostRepositoryBridge.clearProviderSync(provider)
                     syncStartedAt = 0L
                     syncStatusName = null
                     page.updateStatus(statusText(), active = true)
@@ -284,6 +285,9 @@ internal object HostConfigView {
                     if ((changed || refreshed) && !holdSyncing) {
                         syncStatusName = status
                         syncErrorName = error
+                        if (status == "Synced" || status == "Error") {
+                            HostRepositoryBridge.clearProviderSync(provider)
+                        }
                         page.updateStatus(statusText(), active = config.isEnabled(provider))
                     }
 
