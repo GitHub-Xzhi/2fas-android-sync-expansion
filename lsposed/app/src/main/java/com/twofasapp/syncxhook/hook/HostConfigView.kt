@@ -2374,7 +2374,7 @@ internal object HostConfigView {
                     ),
                 )
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
-                setPadding(dp(14), dp(14), dp(14), dp(14))
+                setPadding(0, 0, 0, 0)
                 isClickable = true
                 setOnClickListener { dismiss() }
             }
@@ -2397,7 +2397,7 @@ internal object HostConfigView {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     Gravity.START or Gravity.CENTER_VERTICAL,
-                ).apply { leftMargin = dp(60) },
+                ).apply { leftMargin = dp(56) },
             )
 
             column.addView(topBar)
